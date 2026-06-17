@@ -347,6 +347,10 @@ class LoraMesherSX1278 : public IRadio {
         throw std::runtime_error("getState not supported in LoraMesherSX1278");
     }
 
+    // cuongbh
+    bool IsInitialized() override { return initialized_; }
+    uint16_t GetErrorCnt() override { return err_cnt_; }
+
    private:
     /**
      * @brief Initialize hardware pins and SPI interface
@@ -371,6 +375,9 @@ class LoraMesherSX1278 : public IRadio {
 
     bool initialized_ = false;
     bool auto_current_limit_ = true;
+
+    // cuongbh
+    uint8_t err_cnt_ = 0;
 };
 
 }  // namespace radio

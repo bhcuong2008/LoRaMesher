@@ -118,7 +118,7 @@ class IHardwareManager {
       * @return Result::InvalidState if not initialized or already started
       * @return Result::HardwareError if radio configuration failed
       */
-    virtual Result Start() = 0;
+    virtual Result Start(bool forced=false) = 0;    // cuongbh
 
     /**
       * @brief Stop radio operation and disable hardware
@@ -194,6 +194,17 @@ class IHardwareManager {
       * @note Method should handle radio state transitions automatically
       */
     virtual Result SendMessage(const BaseMessage& message) = 0;
+
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    virtual Result SendMessage(const BaseMessage& message, 
+        std::span<uint8_t> key, std::span<uint8_t> nonce) {
+        return SendMessage(message);
+    }
+    #endif
+    virtual radio::IRadio* getRadio() = 0;
+    virtual bool IsRadioModuleInitialized() = 0;
+    virtual uint16_t GetRadioModuleErrorCnt() = 0;
 
     /**
      * @brief Calculate transmission time for given message length

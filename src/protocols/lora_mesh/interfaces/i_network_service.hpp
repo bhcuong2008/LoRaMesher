@@ -44,6 +44,14 @@ class INetworkService {
                            AddressType next_hop, uint8_t hop_count)>;
 
     /**
+     * cuongbh added
+     * @brief Callback for TX Slot Transition
+     */
+    using TxTransitionCallback =
+        std::function<void(uint16_t cur_slot_in_superframe, uint16_t data_slot)>;
+    virtual uint16_t GetNetworkId() = 0;
+
+    /**
      * @brief Callback for received data messages
      */
     using DataReceivedCallback = std::function<void(

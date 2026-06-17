@@ -14,6 +14,9 @@
 #include "utils/byte_operations.h"
 #include "utils/logger.hpp"
 
+// cuongbh
+#include <cth_utils.h>
+
 namespace loramesher {
 
 /** Type alias for address representations */
@@ -44,8 +47,14 @@ class BaseHeader {
      * @param type Message type
      * @param payload_size Size of the message payload
      */
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    BaseHeader(AddressType dest, AddressType src, MessageType type,
+               uint8_t payload_size, uint32_t net_seq=0);
+    #else
     BaseHeader(AddressType dest, AddressType src, MessageType type,
                uint8_t payload_size);
+    #endif
 
     /**
      * @brief Virtual destructor to support inheritance
@@ -80,6 +89,17 @@ class BaseHeader {
      */
     uint8_t GetPayloadSize() const { return payload_size_; }
 
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    void SetPayloadSize(uint8_t length) { payload_size_ = length; }
+
+    uint32_t GetNetSeq() const { return net_seq_; }
+
+    void SetNetSeq(uint32_t seq) {
+        net_seq_ = seq; 
+    }
+    #endif // LORAMESHER_CFG_AES
+
     /**
      * @brief Sets the header fields
      * 
@@ -89,7 +109,8 @@ class BaseHeader {
      * @param payload_size Size of the message payload
      * @return Result Success if setting the header succeeded, error code otherwise
      */
-    Result SetHeader(AddressType dest, AddressType src, MessageType type,
+    // cuongbh - add virtual
+    virtual Result SetHeader(AddressType dest, AddressType src, MessageType type,
                      uint8_t payload_size);
 
     /**
@@ -129,7 +150,12 @@ class BaseHeader {
         return sizeof(AddressType) +  // Destination
                sizeof(AddressType) +  // Source
                sizeof(MessageType) +  // Type
-               sizeof(uint8_t);       // Payload size
+               #if LORAMESHER_CFG_AES
+               sizeof(uint8_t) +      // Payload size
+               sizeof(uint32_t);      // cuongbh, SEQ 4-byte
+               #else
+               sizeof(uint8_t);      // Payload size
+               #endif
     }
 
     /**
@@ -154,6 +180,10 @@ class BaseHeader {
     AddressType source_ = 0;                ///< Source address
     MessageType type_ = MessageType::DATA;  ///< Message type
     uint8_t payload_size_ = 0;              ///< Size of the payload in bytes
+
+    #if LORAMESHER_CFG_AES
+    uint32_t net_seq_ = 0;  // cuongbh
+    #endif
 };
 
 }  // namespace loramesher

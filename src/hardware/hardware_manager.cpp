@@ -36,13 +36,13 @@ Result HardwareManager::Initialize() {
     return Result::Success();
 }
 
-Result HardwareManager::Start() {
+Result HardwareManager::Start(bool forced) {
     if (!is_initialized_) {
         return Result(LoraMesherErrorCode::kNotInitialized,
                       "Hardware not initialized");
     }
 
-    if (is_running_) {
+    if (!forced && is_running_) {   // cuongbh
         return Result::Success();
     }
 
@@ -143,6 +143,46 @@ Result HardwareManager::SendMessage(const BaseMessage& message) {
 
     return Result::Success();
 }
+
+// cuongbh
+#if LORAMESHER_CFG_AES
+Result HardwareManager::SendMessage(const BaseMessage& message, 
+    std::span<uint8_t> key, std::span<uint8_t> nonce) 
+{
+    if (!is_running_) {
+        return Result(LoraMesherErrorCode::kInvalidState,
+                      "Hardware not running");
+    }
+
+    LOG_INFO("PKT_TX dst=0x%04X src=0x%04X type=0x%02X size=%u net_seq=0x%.8x",
+             message.GetHeader().GetDestination(),
+             message.GetHeader().GetSource(),
+             static_cast<int>(message.GetHeader().GetType()),
+             static_cast<unsigned>(message.GetTotalSize()),
+             message.GetHeader().GetNetSeq());
+
+    auto serialized_data = message.Serialize(key, nonce);
+    if (!serialized_data) {
+        return Result(LoraMesherErrorCode::kSerializationError,
+                      "Serialization error when sending a message");
+    }
+
+    Result result =
+        radio_->Send(serialized_data->data(), message.GetTotalSize());
+    if (!result) {
+        return result;
+    }
+
+    if (event_callback_) {
+        auto event = radio::CreateTransmittedEvent(
+            std::make_unique<BaseMessage>(message));
+
+        event_callback_(std::move(event));
+    }
+
+    return Result::Success();
+}
+#endif // LORAMESHER_CFG_AES
 
 uint32_t HardwareManager::getTimeOnAir(uint8_t length) {
     if (!is_initialized_) {

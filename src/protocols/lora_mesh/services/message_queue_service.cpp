@@ -36,7 +36,7 @@ Result MessageQueueService::AddMessageToQueue(
 
     if (max_queue_size_ > 0 && queue.size() >= max_queue_size_) {
         LOG_WARNING(
-            "Queue for slot type %s is full (size=%zu), rejecting new message",
+            "Queue for slot type %s is full (size=%u), rejecting new message",
             types::protocols::lora_mesh::slot_utils::SlotTypeToString(type)
                 .c_str(),
             queue.size());
@@ -50,7 +50,7 @@ Result MessageQueueService::AddMessageToQueue(
     queue.push_back(std::move(message));
 
     LOG_DEBUG(
-        "Added message to queue type %s, new size: %zu",
+        "Added message to queue type %s, new size: %u",
         types::protocols::lora_mesh::slot_utils::SlotTypeToString(type).c_str(),
         queue.size());
 
@@ -72,7 +72,7 @@ std::unique_ptr<BaseMessage> MessageQueueService::ExtractMessageOfType(
         std::unique_ptr<BaseMessage> message = std::move(queue.front());
         queue.erase(queue.begin());
 
-        LOG_DEBUG("Extracted message from queue type %d, new size: %zu",
+        LOG_DEBUG("Extracted message from queue type %d, new size: %u",
                   static_cast<int>(type), queue.size());
 
         return message;
@@ -128,7 +128,7 @@ void MessageQueueService::SetMaxQueueSize(size_t max_size) {
                 queue.erase(queue.begin(),
                             queue.begin() + (queue.size() - max_size));
 
-                LOG_INFO("Queue truncated to %zu messages", max_size);
+                LOG_INFO("Queue truncated to %u messages", max_size);
             }
         }
     }

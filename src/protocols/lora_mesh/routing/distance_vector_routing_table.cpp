@@ -24,9 +24,70 @@ DistanceVectorRoutingTable::DistanceVectorRoutingTable(AddressType node_address,
 
     LOG_DEBUG(
         "Created distance-vector routing table for node 0x%04X (max_nodes: "
-        "%zu)",
+        "%u)",
         node_address_, max_nodes_);
 }
+
+// cuongbh
+#if LORAMESHER_CFG_MULTICAST
+bool DistanceVectorRoutingTable::FindDestWithCapsAndGroup(
+    AddressType dest, uint16_t caps_bitmap, AddressType group_addr) 
+{
+    // dest == 0: not find dest
+    // group_addr == 0: not find subscribed groups
+    // caps_bitmap == 0: not find caps bitmap
+    if(!dest && !caps_bitmap && !group_addr) return false;
+
+    std::lock_guard<std::mutex> lock(table_mutex_);
+    lookup_count_++;
+
+    uint16_t node_caps;
+    RouteGroup route_group;
+    bool result = false;
+
+    for(const auto& node : nodes_) {
+        result = false;
+        if(!node.is_active) continue;
+        // Check dest
+        if(dest) {
+            if(node.routing_entry.destination != dest) continue;
+            result = true;
+        }
+        // Check caps bitmap
+        if(caps_bitmap) {
+            result = false;
+            node_caps = node.routing_entry.capabilities;
+            if(!node_caps) continue;
+            for(uint8_t i=0; i < 16; i++) {
+                // One matched bit is OK
+                if(cth::readbit(node_caps, i) && cth::readbit(caps_bitmap, i)) {
+                    result = true;
+                    break;
+                }
+            }
+            if(!result) continue;
+        }
+        // Check group subscription
+        if(group_addr) {
+            result = false;
+            route_group = node.routing_entry.group;
+            std::vector<AddressType> subscribed_groups;
+            subscribed_groups.reserve(RouteGroup::kCountValueMax);
+
+            route_group.Populate(subscribed_groups);
+            //PopulateSubscribedGroup(route_group, subscribed_groups);
+            for(auto& g : subscribed_groups) {
+                if(group_addr == g) {
+                    result = true;
+                    break;
+                }
+            }
+        }
+    }
+    
+    return result;
+}
+#endif // LORAMESHER_CFG_MULTICAST
 
 AddressType DistanceVectorRoutingTable::FindNextHop(
     AddressType destination) const {
@@ -362,7 +423,7 @@ size_t DistanceVectorRoutingTable::RemoveInactiveNodes(
     if (nodes_to_remove > 0) {
         nodes_.erase(new_end, nodes_.end());
         topology_changed = true;
-        LOG_INFO("Removed %zu inactive nodes from routing table",
+        LOG_INFO("Removed %u inactive nodes from routing table",
                  nodes_to_remove);
     }
 
@@ -733,11 +794,22 @@ void DistanceVectorRoutingTable::UpdateLinkStatistics() {
     }
 }
 
+// cuongbh
+#if LORAMESHER_CFG_MULTICAST
+bool DistanceVectorRoutingTable::ProcessRoutingTableMessage(
+    AddressType source_address, std::span<const RoutingTableEntry> entries,
+    uint32_t reception_timestamp, uint8_t local_link_quality, uint8_t max_hops,
+    uint8_t source_capabilities, const RouteGroup& source_group, 
+    uint8_t source_allocated_data_slots, 
+    float rssi, float snr, uint8_t remote_absent_threshold) 
+#else
 bool DistanceVectorRoutingTable::ProcessRoutingTableMessage(
     AddressType source_address, std::span<const RoutingTableEntry> entries,
     uint32_t reception_timestamp, uint8_t local_link_quality, uint8_t max_hops,
     uint8_t source_capabilities, uint8_t source_allocated_data_slots,
-    float rssi, float snr, uint8_t remote_absent_threshold) {
+    float rssi, float snr, uint8_t remote_absent_threshold) 
+#endif
+{
     std::lock_guard<std::mutex> lock(table_mutex_);
     update_count_++;
 
@@ -796,6 +868,20 @@ bool DistanceVectorRoutingTable::ProcessRoutingTableMessage(
                 "Updated allocated data slots for direct neighbor 0x%04X: %d",
                 source_address, source_allocated_data_slots);
         }
+
+        // cuongbh
+        #if LORAMESHER_CFG_MULTICAST
+        if(source_node_it->routing_entry.group.base != source_group.base || 
+            source_node_it->routing_entry.group.config != source_group.config) {
+            source_node_it->routing_entry.group.base = source_group.base;
+            source_node_it->routing_entry.group.config = source_group.config;
+            routing_changed = true;
+            LOG_DEBUG("Updated group for direct neighbor 0x%04X: "
+                        "config=0x%02X_%02X, base=0x%04X",
+                        source_address, source_group.GetOpt(), 
+                        source_group.GetCount(), source_group.base);
+        }
+        #endif
 
         // Only force direct route (hop_count=1) when it has a lower ETX cost
         // than the current route. An indirect route via a relay can be better
@@ -874,6 +960,11 @@ bool DistanceVectorRoutingTable::ProcessRoutingTableMessage(
             new_node.routing_entry.hop_count = 1;
             new_node.routing_entry.link_quality = local_link_quality;
             new_node.routing_entry.capabilities = source_capabilities;
+            // cuongbh
+            #if LORAMESHER_CFG_MULTICAST
+            new_node.routing_entry.group.config = source_group.config;
+            new_node.routing_entry.group.base = source_group.base;
+            #endif
             new_node.routing_entry.allocated_data_slots =
                 source_allocated_data_slots;
             new_node.is_active = true;
@@ -1029,6 +1120,32 @@ bool DistanceVectorRoutingTable::ProcessRoutingTableMessage(
                     changed = true;
                 }
 
+                // cuongbh
+                #if LORAMESHER_CFG_MULTICAST
+                bool should_update_group = false;
+                if(node_it->next_hop == source_address && 
+                    (entry.group.config != node_it->routing_entry.group.config || 
+                    entry.group.base != node_it->routing_entry.group.base)) {
+                    should_update_group = true;
+
+                } else if(!node_it->routing_entry.group.config && 
+                    (uint8_t)entry.group.GetOpt()) {
+                    should_update_group = true;
+                }
+
+                if(should_update_group) {
+                    LOG_DEBUG(
+                        "Updating group for 0x%04X: config=0x%02X → 0x%02X, "
+                        "base=0x%04X → 0x%04X (via next hop 0x%04X)",
+                        dest, node_it->routing_entry.group.config, entry.group.config,
+                        node_it->routing_entry.group.base, entry.group.base,
+                        source_address);
+                    node_it->routing_entry.group.config = entry.group.config;
+                    node_it->routing_entry.group.base = entry.group.base;
+                    changed = true;
+                }
+                #endif
+
                 if (changed) {
                     routing_changed = true;
                     NotifyRouteUpdate(true, dest, source_address,
@@ -1048,6 +1165,20 @@ bool DistanceVectorRoutingTable::ProcessRoutingTableMessage(
                                      hop_count_via_source);
                 routing_changed = true;
             }
+
+            // cuongbh
+            #if LORAMESHER_CFG_MULTICAST
+            if(node_it->is_active && (uint8_t)entry.group.GetOpt() && 
+                (entry.group.config != node_it->routing_entry.group.config ||
+                entry.group.base != node_it->routing_entry.group.base) && 
+                (!node_it->routing_entry.group.config || 
+                node_it->next_hop == source_address))
+            {
+                node_it->routing_entry.group.config = entry.group.config;
+                node_it->routing_entry.group.base = entry.group.base;
+                routing_changed = true;
+            }
+            #endif
 
             // Always refresh last_seen — receiving routing info about this
             // node proves it's still alive in the network

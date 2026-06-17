@@ -573,8 +573,8 @@ class LoRaMeshProtocolConfig : public BaseProtocolConfig {
                    hello_interval_ &&  // Route timeout must be greater than hello interval
                max_hops_ > 0 &&           // At least 1 hop
                max_hops_ <= 16 &&         // Maximum 16 hops
-               guard_time_ms_ >= 10 &&    // At least 10ms guard time
-               guard_time_ms_ <= 500 &&   // Maximum 500ms guard time
+               guard_time_ms_ >= LORAMESHER_PROTO_GUARD_TIME_MIN &&
+               guard_time_ms_ <= LORAMESHER_PROTO_GUARD_TIME_MAX &&
                wake_up_guard_ms_ <= 500;  // Maximum 500ms wake-up guard
     }
 
@@ -599,11 +599,13 @@ class LoRaMeshProtocolConfig : public BaseProtocolConfig {
         if (max_hops_ > 16) {
             return "Max hops too large (maximum 16)";
         }
-        if (guard_time_ms_ < 10) {
-            return "Guard time too short (minimum 10ms)";
+        if (guard_time_ms_ < LORAMESHER_PROTO_GUARD_TIME_MIN) {
+            return "Guard time too short (minimum" + 
+                std::to_string(LORAMESHER_PROTO_GUARD_TIME_MIN) + "ms)";
         }
-        if (guard_time_ms_ > 500) {
-            return "Guard time too long (maximum 500ms)";
+        if (guard_time_ms_ > LORAMESHER_PROTO_GUARD_TIME_MAX) {
+            return "Guard time too long (maximum " + 
+                std::to_string(LORAMESHER_PROTO_GUARD_TIME_MAX) + "ms)";
         }
         if (wake_up_guard_ms_ > 500) {
             return "Wake-up guard time too long (maximum 500ms)";

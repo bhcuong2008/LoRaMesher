@@ -35,11 +35,14 @@ class LoraMesherArduinoHal : public IHal {
      */
     explicit LoraMesherArduinoHal(const PinConfig& pin_config)
         :
+/*
 #ifdef ARDUINO_ARCH_ESP32
           LM_SPI(HSPI),
 #else
           LM_SPI(),
 #endif
+*/
+          LM_SPI(pin_config.getSpiNum()),   // cuongbh
           pin_config_(pin_config),
           spi_initialized_(false) {
     }

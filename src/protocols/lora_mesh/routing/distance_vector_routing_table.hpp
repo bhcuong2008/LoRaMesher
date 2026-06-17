@@ -116,12 +116,26 @@ class DistanceVectorRoutingTable : public IRoutingTable {
                               uint8_t inactivation_threshold,
                               uint8_t reactivation_threshold) override;
 
+    // cuongbh
+    #if LORAMESHER_CFG_MULTICAST
+    bool FindDestWithCapsAndGroup(AddressType dest, uint16_t caps_bitmap, 
+        AddressType group_addr);
+
+    bool ProcessRoutingTableMessage(
+        AddressType source_address, std::span<const RoutingTableEntry> entries,
+        uint32_t reception_timestamp, uint8_t local_link_quality,
+        uint8_t max_hops, uint8_t source_capabilities = 0,
+        const RouteGroup& source_group={},
+        uint8_t source_allocated_data_slots = 0, float rssi = 0.0f,
+        float snr = 0.0f, uint8_t remote_absent_threshold = 1) override;
+    #else
     bool ProcessRoutingTableMessage(
         AddressType source_address, std::span<const RoutingTableEntry> entries,
         uint32_t reception_timestamp, uint8_t local_link_quality,
         uint8_t max_hops, uint8_t source_capabilities = 0,
         uint8_t source_allocated_data_slots = 0, float rssi = 0.0f,
         float snr = 0.0f, uint8_t remote_absent_threshold = 1) override;
+    #endif // LORAMESHER_CFG_MULTICAST
 
    private:
     // Internal helper methods
@@ -261,9 +275,10 @@ class DistanceVectorRoutingTable : public IRoutingTable {
 
     struct RememberedCapability {
         AddressType address = 0;
-        uint8_t capabilities = 0;
+        uint8_t capabilities = 0;    
         uint8_t hop_count = 0xFF;
         bool valid = false;
+        
     };
 
     std::array<RememberedCapability, kMaxRememberedCapabilities>

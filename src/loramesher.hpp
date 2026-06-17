@@ -84,7 +84,13 @@ class LoraMesher {
      * @param data User data payload
      * @return Result Success if message was queued, error details otherwise
      */
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    [[nodiscard]] Result SendBroadcast(std::span<const uint8_t> data, 
+        uint8_t appkey_idx=0);
+    #else
     [[nodiscard]] Result SendBroadcast(std::span<const uint8_t> data);
+    #endif
 
     /**
      * @brief Check if the node is ready to originate a message
@@ -180,8 +186,14 @@ class LoraMesher {
      * @param data Data payload to send
      * @return Result Success if message was queued, error details otherwise
      */
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    [[nodiscard]] Result Send(AddressType destination,
+        const std::vector<uint8_t>& data, uint8_t appkey_idx=0);
+    #else
     [[nodiscard]] Result Send(AddressType destination,
                               const std::vector<uint8_t>& data);
+    #endif
 
     /**
      * @brief Set callback for received data messages
@@ -329,6 +341,29 @@ class LoraMesher {
      * @return std::optional<RouteEntry> The closest gateway, or nullopt if none found
      */
     std::optional<RouteEntry> GetClosestGateway() const;
+
+    // cuongbh
+    Result CheckHardwareFailure(uint8_t err_thres=10, 
+        bool restart=true, bool *init=nullptr, uint16_t *err=nullptr);
+
+    #if LORAMESHER_CFG_MULTICAST
+    // Set local node group
+    bool SetNodeGroup(
+        RouteGroup::eOpt opt, AddressType base, uint8_t count=0);
+
+    // Get local node group
+    const RouteGroup GetNodeGroup() const;
+
+    // Get node group for a remote node
+    const RouteGroup GetNodeGroup(AddressType node_address) const;
+
+    #if LORAMESHER_CFG_AES
+    [[nodiscard]] Result SendMulticast(AddressType dest, const std::vector<uint8_t>& data, 
+        const MessageGroup &group, uint8_t ttl=5,
+        uint8_t appkey_idx=0);
+    #endif
+    
+    #endif // LORAMESHER_CFG_MULTICAST
 
    private:
     friend class Builder;  // Allow Builder to access private constructor

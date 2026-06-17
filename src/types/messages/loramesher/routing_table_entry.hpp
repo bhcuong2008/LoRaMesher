@@ -10,6 +10,9 @@
 #include "types/messages/base_header.hpp"
 #include "types/node_capabilities.hpp"
 
+// cuongbh
+#include "types/messages/loramesher/data_multicast_header.hpp"
+
 namespace loramesher {
 
 /**
@@ -19,6 +22,7 @@ namespace loramesher {
   * other nodes in the network.
   */
 struct RoutingTableEntry {
+    static constexpr uint8_t kCapLen = 1;
     AddressType destination = 0;  ///< Destination address
     uint8_t hop_count = 0;        ///< Number of hops to destination
     uint8_t link_quality = 0;     ///< Link quality metric (0-255)
@@ -31,6 +35,10 @@ struct RoutingTableEntry {
         0;  ///< Sender's raw EWMA reception quality for direct neighbors
     AddressType next_hop =
         0;  ///< Sender's next_hop for this destination (loop prevention)
+    // cuongbh
+    #if LORAMESHER_CFG_MULTICAST
+    RouteGroup group;
+    #endif
 
     /**
      * @brief Constructor with all fields
@@ -67,10 +75,17 @@ struct RoutingTableEntry {
                sizeof(uint8_t) +      // Hop count
                sizeof(uint8_t) +      // Link quality
                sizeof(uint8_t) +      // Allocated slots
-               sizeof(uint8_t) +      // Capabilities
+               //sizeof(uint8_t) +      // Capabilities, cuongbh
+               kCapLen + 
                sizeof(uint8_t) +      // Control slot index
                sizeof(uint8_t) +      // Reception quality
+               #if LORAMESHER_CFG_MULTICAST
+               sizeof(AddressType) +    // Next hop (loop prevention)
+               sizeof(AddressType) +    // Group Base Address
+               sizeof(uint8_t);         // Group Config
+               #else
                sizeof(AddressType);   // Next hop (loop prevention)
+               #endif
     }
 
     /**
@@ -84,10 +99,19 @@ struct RoutingTableEntry {
         serializer.WriteUint8(hop_count);
         serializer.WriteUint8(link_quality);
         serializer.WriteUint8(allocated_data_slots);
-        serializer.WriteUint8(capabilities);
+        serializer.WriteUint8(capabilities);    // cuongbh
+        //serializer.WriteUint24(capabilities);
+        
         serializer.WriteUint8(control_slot_index);
         serializer.WriteUint8(reception_quality);
         serializer.WriteUint16(next_hop);
+
+        // cuongbh
+        #if LORAMESHER_CFG_MULTICAST
+        serializer.WriteUint16(group.base);
+        serializer.WriteUint8(group.config);
+        #endif
+        
         return Result::Success();
     }
 
@@ -104,20 +128,36 @@ struct RoutingTableEntry {
         auto hops = deserializer.ReadUint8();
         auto quality = deserializer.ReadUint8();
         auto data_slots = deserializer.ReadUint8();
-        auto caps = deserializer.ReadUint8();
+        auto caps = deserializer.ReadUint8(); // cuongbh
+        //auto caps = deserializer.ReadUint24();
         auto ctrl_slot = deserializer.ReadUint8();
         auto rx_quality = deserializer.ReadUint8();
         auto nh = deserializer.ReadUint16();
+        // cuongbh
+        #if LORAMESHER_CFG_MULTICAST
+        auto group_base = deserializer.ReadUint16();
+        auto group_config = deserializer.ReadUint8();
 
+        if (!dest || !hops || !quality || !data_slots || !caps || !ctrl_slot ||
+            !rx_quality || !nh || !group_base || !group_config) {
+            return std::nullopt;
+        }
+        #else
         if (!dest || !hops || !quality || !data_slots || !caps || !ctrl_slot ||
             !rx_quality || !nh) {
             return std::nullopt;
         }
+        #endif
 
         RoutingTableEntry entry(*dest, *hops, *quality, *data_slots, *caps,
                                 *ctrl_slot);
         entry.reception_quality = *rx_quality;
         entry.next_hop = *nh;
+        // cuongbh
+        #if LORAMESHER_CFG_MULTICAST
+        entry.group.base = *group_base;
+        entry.group.config = *group_config;
+        #endif
         return entry;
     }
 };

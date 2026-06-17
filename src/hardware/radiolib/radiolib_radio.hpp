@@ -291,6 +291,11 @@ class RadioLibRadio : public IRadio {
         local_address_ = address;
     }
 
+    // cuongbh
+    IRadio* GetCurrentModule() override {
+        return current_module_.get();
+    } 
+
 #ifdef DEBUG
     /**
      * @brief Get the mock radio from RadioLibRadio for testing purposes

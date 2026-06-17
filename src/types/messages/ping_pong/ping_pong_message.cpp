@@ -39,7 +39,7 @@ std::optional<PingPongMessage> PingPongMessage::CreateFromSerialized(
     // Check minimum size requirements
     if (data.size() <
         PingPongHeader::PingPongFieldsSize() + BaseHeader::Size()) {
-        LOG_ERROR("Data too small for PingPong message: %zu < %zu", data.size(),
+        LOG_ERROR("Data too small for PingPong message: %u < %u", data.size(),
                   PingPongHeader::PingPongFieldsSize());
         return std::nullopt;
     }

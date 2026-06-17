@@ -62,6 +62,12 @@ Result LoraMesherSX1278::Begin(const RadioConfig& config) {
         return RadioLibCodeErrors::ConvertStatus(status);
     }
 
+    // cuongbh, must setBandwidth after setSpreadingFactor for lrdoEnabled updated.
+    status = radio_module_->setBandwidth(config.getBandwidth());
+    if(status != RADIOLIB_ERR_NONE) {
+        return RadioLibCodeErrors::ConvertStatus(status);
+    }
+
     // Set OCP current limit (begin() resets it to 60 mA default)
     auto_current_limit_ = config.IsCurrentLimitAuto();
     float limit = auto_current_limit_
@@ -80,6 +86,7 @@ Result LoraMesherSX1278::Begin(const RadioConfig& config) {
     }
 
     initialized_ = true;
+    err_cnt_ = 0;  // cuongbh
 
     return Result::Success();
 }
@@ -91,8 +98,12 @@ Result LoraMesherSX1278::Send(const uint8_t* data, size_t len) {
 
     // Attempt to transmit data
     int status = radio_module_->transmit(data, len);
+    // cuongbh
     if (status == RADIOLIB_ERR_NONE) {
+        if(err_cnt_) err_cnt_ = 0;
         return Result::Success();
+    } else {
+        if(err_cnt_ < 0xFF) err_cnt_++;
     }
 
     return RadioLibCodeErrors::ConvertStatus(status);
@@ -105,9 +116,12 @@ Result LoraMesherSX1278::StartReceive() {
 
     // Start continuous receive mode
     int status = radio_module_->startReceive();
-
+    // cuongbh
     if (status == RADIOLIB_ERR_NONE) {
+        if(err_cnt_) err_cnt_ = 0;
         return Result::Success();
+    } else {
+        if(err_cnt_ < 0xFF) err_cnt_++;
     }
 
     return RadioLibCodeErrors::ConvertStatus(status);
@@ -119,8 +133,12 @@ Result LoraMesherSX1278::Sleep() {
     }
 
     int status = radio_module_->sleep();
+    // cuongbh
     if (status == RADIOLIB_ERR_NONE) {
+        if(err_cnt_) err_cnt_ = 0;
         return Result::Success();
+    } else {
+        if(err_cnt_ < 0xFF) err_cnt_++;
     }
 
     return RadioLibCodeErrors::ConvertStatus(status);
@@ -134,7 +152,7 @@ Result LoraMesherSX1278::Standby() {
     int status = radio_module_->standby();
     if (status == RADIOLIB_ERR_NONE) {
         return Result::Success();
-    }
+    } 
 
     return RadioLibCodeErrors::ConvertStatus(status);
 }

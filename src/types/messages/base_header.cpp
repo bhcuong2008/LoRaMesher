@@ -9,12 +9,22 @@
 
 namespace loramesher {
 
+#if LORAMESHER_CFG_AES
+BaseHeader::BaseHeader(AddressType dest, AddressType src, MessageType type,
+                       uint8_t payload_size, uint32_t net_seq)  // cuongbh
+#else
 BaseHeader::BaseHeader(AddressType dest, AddressType src, MessageType type,
                        uint8_t payload_size)
+#endif
     : destination_(dest),
       source_(src),
       type_(type),
+      #if LORAMESHER_CFG_AES
+      payload_size_(payload_size),
+      net_seq_(net_seq) {}
+      #else
       payload_size_(payload_size) {}
+      #endif
 
 Result BaseHeader::SetHeader(AddressType dest, AddressType src,
                              MessageType type, uint8_t payload_size) {
@@ -41,6 +51,10 @@ Result BaseHeader::Serialize(utils::ByteSerializer& serializer) const {
     serializer.WriteUint16(source_);
     serializer.WriteUint8(static_cast<uint8_t>(type_));
     serializer.WriteUint8(payload_size_);
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    serializer.WriteUint32(net_seq_);
+    #endif
 
     return Result::Success();
 }
@@ -87,7 +101,18 @@ std::optional<BaseHeader> BaseHeader::Deserialize(
         return std::nullopt;
     }
 
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    auto seq = deserializer.ReadUint32();
+    if(!seq) {
+        LOG_ERROR("Failed to read seq");
+        return std::nullopt;
+    }
+
+    return BaseHeader(*dest, *src, type, *payload_size, *seq);
+    #else
     return BaseHeader(*dest, *src, type, *payload_size);
+    #endif
 }
 
 Result BaseHeader::IsValidMessageType(MessageType type) {

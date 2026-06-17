@@ -160,19 +160,29 @@ AddressType LoraMesher::GetNodeAddress() const {
 
 // Application Layer Interface Implementation
 
+// cuongbh
+#if LORAMESHER_CFG_AES
+Result LoraMesher::Send(
+    AddressType destination, const std::vector<uint8_t>& data, uint8_t appkey_idx) {
+#else
 Result LoraMesher::Send(AddressType destination,
                         const std::vector<uint8_t>& data) {
+#endif
     if (!is_running_) {
         return Result(LoraMesherErrorCode::kInvalidState,
                       "LoraMesher not running");
     }
 
-    LOG_DEBUG("Send called for destination 0x%04X with %zu bytes", destination,
+    LOG_DEBUG("Send called for destination 0x%04X with %u bytes", destination,
               data.size());
 
     auto mesh_protocol = GetLoRaMeshProtocol();
     if (mesh_protocol) {
+       #if LORAMESHER_CFG_AES
+        return mesh_protocol->SendData(destination, data, appkey_idx);
+        #else
         return mesh_protocol->SendData(destination, data);
+        #endif
     }
 
     // Fallback for non-mesh protocols (e.g., PingPong)
@@ -187,7 +197,11 @@ Result LoraMesher::Send(AddressType destination,
     return SendMessage(*message_opt);
 }
 
+#if LORAMESHER_CFG_AES
+Result LoraMesher::SendBroadcast(std::span<const uint8_t> data, uint8_t appkey_idx) {
+#else
 Result LoraMesher::SendBroadcast(std::span<const uint8_t> data) {
+#endif
     if (!is_running_) {
         return Result(LoraMesherErrorCode::kInvalidState,
                       "LoraMesher not running");
@@ -199,7 +213,11 @@ Result LoraMesher::SendBroadcast(std::span<const uint8_t> data) {
                       "LoRaMesh protocol not active");
     }
 
+    #if LORAMESHER_CFG_AES
+    return mesh_protocol->SendBroadcast(data, appkey_idx);
+    #else
     return mesh_protocol->SendBroadcast(data);
+    #endif
 }
 
 Result LoraMesher::IsReadyToSend() const {
@@ -374,6 +392,10 @@ std::vector<RouteEntry> LoraMesher::GetRoutingTable() const {
         entry.last_seen_ms = now - node.last_seen;
         entry.is_valid = node.is_active;
         entry.capabilities = node.routing_entry.capabilities;
+        // cuongbh
+        #if LORAMESHER_CFG_MULTICAST
+        entry.group = node.routing_entry.group;
+        #endif
         entry.is_network_manager = node.is_network_manager;
         entry.last_rssi = node.link_stats.last_rssi;
         entry.last_snr = node.link_stats.last_snr;
@@ -557,5 +579,72 @@ AddressType LoraMesher::ResolveNodeAddress(ProtocolConfig& protocol_config) {
     protocol_config.setNodeAddress(generated_address);
     return generated_address;
 }
+
+// cuongbh
+Result LoraMesher::CheckHardwareFailure(
+    uint8_t err_thres, bool restart, bool *init, uint16_t *err) 
+{
+    bool module_init = hardware_manager_->IsRadioModuleInitialized();
+    uint16_t err_cnt = module_init? hardware_manager_->GetRadioModuleErrorCnt() : 0xFFFF;
+    Result result = Result::Success();
+
+    if(init) *init = module_init;
+    if(err) *err = err_cnt;
+
+    if(!module_init || (err_cnt >= err_thres)) {
+        LOG_ERROR("module_init: %d, err_cnt: 0x%.4X", module_init, err_cnt);
+        if(restart) {
+            LOG_INFO("Checking hardware");
+            result = hardware_manager_->Start(true);
+            if(result) {
+                LOG_INFO("Hardware OK");
+                Stop();
+                Start();
+            } else {
+                LOG_ERROR("Hardware FAULT");
+            }
+        } else {
+            return Result(LoraMesherErrorCode::kHardwareError);
+        }
+    }
+
+    return result;
+}
+
+#if LORAMESHER_CFG_MULTICAST
+bool LoraMesher::SetNodeGroup(
+    RouteGroup::eOpt opt, AddressType base, uint8_t count) 
+{
+    auto proto = GetLoRaMeshProtocol();
+    return proto? proto->SetNodeGroup(opt, base, count) : false;
+}
+
+const RouteGroup LoraMesher::GetNodeGroup() const {
+    auto proto = GetLoRaMeshProtocol();
+    return proto? proto->GetLocalNodeGroup() : RouteGroup{0}; 
+}
+
+const RouteGroup LoraMesher::GetNodeGroup(AddressType node_address) const {
+    auto proto = GetLoRaMeshProtocol();
+    return proto? proto->GetNodeGroup(node_address) : RouteGroup{0}; 
+}
+
+#if LORAMESHER_CFG_AES
+Result LoraMesher::SendMulticast(AddressType dest, const std::vector<uint8_t>& data, 
+    const MessageGroup &group, uint8_t ttl, uint8_t appkey_idx) 
+{
+    if(!is_running_)
+        return Result(LoraMesherErrorCode::kInvalidState, "LoraMesher not running");
+
+    auto mesh_protocol = GetLoRaMeshProtocol();
+    if(!mesh_protocol)
+        return Result(LoraMesherErrorCode::kInvalidState, 
+            "LoRaMesh protocol not active");
+
+    return mesh_protocol->SendMulticast(dest, data, group, ttl, appkey_idx);
+}
+#endif // LORAMESHER_CFG_AES
+
+#endif // LORAMESHER_CFG_MULTICAST
 
 }  // namespace loramesher

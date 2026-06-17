@@ -20,6 +20,7 @@
 #include "types/protocols/protocol.hpp"
 #include "utils/compat/span.hpp"
 
+
 namespace loramesher {
 namespace protocols {
 
@@ -124,7 +125,13 @@ class LoRaMeshProtocol : public Protocol {
      * @param data User data payload to send
      * @return Result Success or error (e.g., no route found)
      */
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    Result SendData(AddressType destination, const std::vector<uint8_t>& data, 
+        uint8_t appkey_idx);
+    #else
     Result SendData(AddressType destination, const std::vector<uint8_t>& data);
+    #endif
 
     /**
      * @brief Send a broadcast message to all nodes in the mesh
@@ -132,7 +139,11 @@ class LoRaMeshProtocol : public Protocol {
      * @param data User data payload
      * @return Result Success or error
      */
+    #if LORAMESHER_CFG_AES
+    Result SendBroadcast(std::span<const uint8_t> data, uint8_t appkey_idx);
+    #else
     Result SendBroadcast(std::span<const uint8_t> data);
+    #endif
 
     /**
      * @brief Pause all protocol services
@@ -212,6 +223,43 @@ class LoRaMeshProtocol : public Protocol {
      * @return uint32_t Slot duration in milliseconds
      */
     uint32_t GetSlotDuration() const;
+
+    // cuongbh added
+    /**
+     * @brief Get superframe duration
+     * 
+     * @return uint32_t Superframe in milliseconds
+     */
+    uint32_t GetSuperframeDuration() const {
+        return superframe_service_->GetSuperframeDuration();
+    }
+
+    #if LORAMESHER_CFG_AES
+    esp_err_t SetNetKey(std::span<uint8_t> key);
+    esp_err_t SetAppKey(std::vector<std::array<uint8_t, AES128_KEY_SIZE>>& app_keys);
+    #endif
+
+    /**
+     * @brief Set TX slot transition callback
+     *
+     * @param callback Callback function
+     */
+    void SetTxTransitionCallback(
+        lora_mesh::INetworkService::TxTransitionCallback callback);
+
+    #if LORAMESHER_CFG_MULTICAST
+    bool SetNodeGroup(RouteGroup::eOpt opt, AddressType base, uint8_t count);
+
+    const RouteGroup GetLocalNodeGroup() const;
+
+    const RouteGroup GetNodeGroup(AddressType node_address) const;
+    
+    #if LORAMESHER_CFG_AES
+    Result SendMulticast(AddressType dest, const std::vector<uint8_t>& data, 
+        const MessageGroup &group, uint8_t ttl, uint8_t appkey_idx);
+    #endif // LORAMESHER_CFG_AES
+
+    #endif // LORAMESHER_CFG_MULTICAST
 
     /**
      * @brief Set route update callback
@@ -534,12 +582,23 @@ class LoRaMeshProtocol : public Protocol {
     // the protocol task is not starved (which delays reception handling and
     // per-slot radio arming).
     static constexpr uint32_t TASK_PRIORITY =
-        config::TaskPriorities::kNormalPriority;
+        config::TaskPriorities::kLowPriority;    // cuongbh
     static constexpr size_t RADIO_QUEUE_SIZE = 10;
     static constexpr size_t PROTOCOL_NOTIFICATION_QUEUE_SIZE =
         16;  ///< Protocol notification queue size
     static constexpr uint32_t QUEUE_WAIT_TIMEOUT_MS = 100;
     static constexpr uint32_t DEFAULT_HELLO_INTERVAL_MS = 60000;
+
+    // cuongbh added, callbacks    
+    lora_mesh::INetworkService::TxTransitionCallback tx_transit_cb_ = nullptr;
+    uint16_t tx_data_slot_ = 0;
+    Result InitQueues();
+    Result InitCallbacks(); 
+
+    #if LORAMESHER_CFG_AES
+    esp_err_t EncryptSendingData(BaseMessage& message, std::span<uint8_t> net_nonce);
+    esp_err_t DecryptReceivedData(radio::RadioEvent* raw_event);
+    #endif
 };
 
 }  // namespace protocols

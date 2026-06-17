@@ -67,7 +67,7 @@ std::optional<SyncBeaconMessage> SyncBeaconMessage::CreateFromSerialized(
 
     // Check minimum size requirements for header
     if (data.size() < kMinHeaderSize) {
-        LOG_ERROR("Data too small for sync beacon message: %zu < %zu",
+        LOG_ERROR("Data too small for sync beacon message: %u < %u",
                   data.size(), kMinHeaderSize);
         return std::nullopt;
     }
@@ -89,7 +89,7 @@ std::optional<SyncBeaconMessage> SyncBeaconMessage::CreateFromBaseMessage(
     auto payload = msg.GetPayload();
 
     if (payload.size() < SyncBeaconHeader::SyncBeaconFieldsSize()) {
-        LOG_ERROR("Payload too small for sync beacon fields: %zu < %zu",
+        LOG_ERROR("Payload too small for sync beacon fields: %u < %u",
                   payload.size(), SyncBeaconHeader::SyncBeaconFieldsSize());
         return std::nullopt;
     }
@@ -116,6 +116,10 @@ std::optional<SyncBeaconMessage> SyncBeaconMessage::CreateFromBaseMessage(
                             *hop_count, *propagation_delay_ms, *max_hops,
                             *node_count);
 
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    header.SetNetSeq(msg.GetNetSeq());
+    #endif
     return SyncBeaconMessage(header);
 }
 
@@ -204,8 +208,11 @@ BaseMessage SyncBeaconMessage::ToBaseMessage() const {
     size_t total_message_size =
         header_.SyncBeaconFieldsSize() + BaseHeader::Size();
 
-    std::array<uint8_t, 256> payload_buf{};
-    utils::ByteSerializer serializer(payload_buf.data(), total_message_size);
+    // cuongbh
+    uint8_t payload_buf[total_message_size] = {};
+    utils::ByteSerializer serializer(payload_buf, total_message_size);
+    //std::array<uint8_t, 256> payload_buf{};
+    //utils::ByteSerializer serializer(payload_buf.data(), total_message_size);
 
     // Serialize the sync beacon header-specific fields
     Result result = header_.Serialize(serializer);
@@ -217,7 +224,7 @@ BaseMessage SyncBeaconMessage::ToBaseMessage() const {
 
     // Create the base message from the serialized bytes (includes full header)
     auto base_message = BaseMessage::CreateFromSerialized(
-        std::span<const uint8_t>(payload_buf.data(), serializer.getOffset()));
+        std::span<const uint8_t>(payload_buf, serializer.getOffset()));
     if (!base_message.has_value()) {
         LOG_ERROR("Failed to create base message from sync beacon message");
         return BaseMessage(header_.GetDestination(), header_.GetSource(),

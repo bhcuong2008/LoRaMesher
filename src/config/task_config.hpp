@@ -34,7 +34,7 @@ struct TaskConfig {
     static constexpr size_t kProtocolMainStackSize = 16384;
 
     /// Superframe update task. Observed peak ~7.2 KB; 12 KB gives ~40% margin.
-    static constexpr size_t kSuperframeStackSize = 12288;
+    static constexpr size_t kSuperframeStackSize = 12288;   // cuongbh
 
     /// PingPong message-processing task.
     static constexpr size_t kPingPongProcessStackSize = 8192;
@@ -51,7 +51,7 @@ struct TaskConfig {
  */
 struct TaskPriorities {
     static constexpr uint32_t kIdleTaskPriority = 0;
-    static constexpr uint32_t kLowPriority = 5;
+    static constexpr uint32_t kLowPriority = 3;     // cuongbh
     static constexpr uint32_t kNormalPriority = 10;
     static constexpr uint32_t kHighPriority = 15;
     static constexpr uint32_t kRadioEventPriority = kHighPriority;

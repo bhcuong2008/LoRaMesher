@@ -314,12 +314,24 @@ class IRoutingTable {
      *        omit our entry before the direct link is treated as unidirectional
      * @return bool True if any routes were updated
      */
+    // cuongbh
+    #if LORAMESHER_CFG_MULTICAST
+    virtual bool ProcessRoutingTableMessage(
+        AddressType source_address, std::span<const RoutingTableEntry> entries,
+        uint32_t reception_timestamp, uint8_t local_link_quality,
+        uint8_t max_hops, uint8_t source_capabilities = 0, 
+        const RouteGroup& source_group = {0},
+        uint8_t source_allocated_data_slots = 0, float rssi = 0.0f,
+        float snr = 0.0f, uint8_t remote_absent_threshold = 1) = 0;
+
+    #else
     virtual bool ProcessRoutingTableMessage(
         AddressType source_address, std::span<const RoutingTableEntry> entries,
         uint32_t reception_timestamp, uint8_t local_link_quality,
         uint8_t max_hops, uint8_t source_capabilities = 0,
         uint8_t source_allocated_data_slots = 0, float rssi = 0.0f,
         float snr = 0.0f, uint8_t remote_absent_threshold = 1) = 0;
+    #endif // LORAMESHER_CFG_MULTICAST
 };
 
 /**

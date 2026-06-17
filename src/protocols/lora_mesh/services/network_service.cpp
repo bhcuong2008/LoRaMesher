@@ -14,6 +14,9 @@
 #include "protocols/lora_mesh/interfaces/i_routing_table.hpp"
 #include "protocols/lora_mesh/routing/distance_vector_routing_table.hpp"
 
+// cuongbh
+#include "hardware/hardware_manager.hpp"
+
 namespace {
 using namespace loramesher::types::protocols::lora_mesh;
 using JoinResponseStatus = loramesher::JoinResponseHeader::ResponseStatus;
@@ -179,7 +182,7 @@ size_t NetworkService::RemoveInactiveNodes() {
 
     // Update topology if any nodes were removed
     if (nodes_removed > 0) {
-        LOG_INFO("Removed %zu inactive nodes from routing table",
+        LOG_INFO("Removed %u inactive nodes from routing table",
                  nodes_removed);
         slot_table_dirty_ = true;
         UpdateNetworkTopology();
@@ -208,11 +211,25 @@ Result NetworkService::ProcessRoutingTableMessage(const BaseMessage& message,
     uint8_t source_allocated_data_slots =
         routing_msg.GetSourceAllocatedDataSlots();
 
+    // cuongbh
+    #if LORAMESHER_CFG_MULTICAST
+    RouteGroup source_group = routing_msg.GetSourceGroup();
+
     LOG_INFO(
-        "Received routing table update from 0x%04X: version %d, %zu entries at "
+        "Received routing table update from 0x%04X: version %d, %u entries at "
+        "timestamp %u (caps: 0x%02X, data_slots: %d, "
+        "group: %d 0x%.2X 0x%.4X)",
+        source, table_version, entries.size(), reception_timestamp,
+        source_capabilities, source_allocated_data_slots, 
+        source_group.GetOpt(), source_group.GetCount(), source_group.base);
+
+    #else
+    LOG_INFO(
+        "Received routing table update from 0x%04X: version %d, %u entries at "
         "timestamp %u (caps: 0x%02X, data_slots: %d)",
         source, table_version, entries.size(), reception_timestamp,
         source_capabilities, source_allocated_data_slots);
+    #endif
 
     bool routing_changed = false;
 
@@ -254,10 +271,17 @@ Result NetworkService::ProcessRoutingTableMessage(const BaseMessage& message,
         rotation_steps <= 1 ? 1u : std::min<size_t>(255u, 2u * rotation_steps));
 
     // Delegate routing table processing to the routing table implementation
+    #if LORAMESHER_CFG_MULTICAST
+    bool routes_updated = routing_table_->ProcessRoutingTableMessage(
+        source, entries, reception_timestamp, local_link_quality,
+        config_.max_hops, source_capabilities, source_group, 
+        source_allocated_data_slots, rssi, snr, remote_absent_threshold);
+    #else
     bool routes_updated = routing_table_->ProcessRoutingTableMessage(
         source, entries, reception_timestamp, local_link_quality,
         config_.max_hops, source_capabilities, source_allocated_data_slots,
         rssi, snr, remote_absent_threshold);
+    #endif
 
     routing_changed |= routes_updated;
 
@@ -613,6 +637,12 @@ Result NetworkService::ProcessReceivedMessage(const BaseMessage& message,
         case MessageType::DATA_BROADCAST:
             return ProcessBroadcastMessage(message, reception_timestamp);
 
+        // cuongbh
+        #if LORAMESHER_CFG_MULTICAST
+        case MessageType::DATA_MULTICAST:
+            return ProcessDataMulticastMessage(message, reception_timestamp);
+        #endif
+
         default:
             LOG_WARNING("Unknown message type: %d",
                         static_cast<int>(message.GetType()));
@@ -754,9 +784,18 @@ std::unique_ptr<BaseMessage> NetworkService::CreateRoutingTableMessage(
     uint8_t local_capabilities = local_capabilities_;
     uint8_t local_data_slots = local_allocated_data_slots_;
 
+    // cuongbh
+    #if LORAMESHER_CFG_MULTICAST
+    auto routing_msg_opt = RoutingTableMessage::Create(
+        destination, node_address_, network_manager_, table_version_, entries,
+        local_capabilities, local_data_slots, local_group_);
+
+    #else
     auto routing_msg_opt = RoutingTableMessage::Create(
         destination, node_address_, network_manager_, table_version_, entries,
         local_capabilities, local_data_slots);
+    #endif // LORAMESHER_CFG_MULTICAST
+
     if (!routing_msg_opt) {
         LOG_ERROR("Failed to create routing table message");
         return nullptr;
@@ -914,18 +953,33 @@ Result NetworkService::PerformTimingSynchronization(
     // Compensate for processing delay between radio DIO interrupt and timestamp capture
     // This delay includes: task switch (~5-10ms) + SPI read (~10-20ms) +
     // deserialization (~5-10ms) + logging (~10-15ms) = ~40-50ms total
-    const uint32_t RECEPTION_PROCESSING_DELAY_MS = 0;
-    uint32_t corrected_reception_timestamp =
-        reception_timestamp - RECEPTION_PROCESSING_DELAY_MS;
+
+    // cuongbh, fixed variable from 1.6 - 11.6ms, center around NM ~5ms
+    //uint32_t last_act_nm_tick_ = sync_beacon.GetHeader().GetNetSeq();
+    //ESP_LOGI("NET_SVC", "act_nm_tick: %u", last_act_nm_tick_);
+    const uint8_t drift_threshold = LORAMESHER_SYNC_DRIFT_THRES; 
+    auto hwm = std::static_pointer_cast<hardware::HardwareManager>(hardware_manager_);
+    auto radio_cfg = hwm->getRadioConfig();
+    uint8_t sf = radio_cfg.getSpreadingFactor();
+    float bandwidth = radio_cfg.getBandwidth();
+    float symbol_len = (float) (uint32_t(1) << sf) / bandwidth; // in ms
+    // Take half of drift to make it center around NM timing.
+    uint32_t process_delay_ms = std::round(LORAMESHER_SYNC_DELAY_FIXED +
+        LORAMESHER_SYNC_DELAY_SYMBOL_PCT * symbol_len + 
+        (float)drift_threshold / 2.0);
+
+    uint32_t corrected_reception_timestamp = reception_timestamp - process_delay_ms;
 
     // Calculate original timing for synchronization using corrected reception timestamp
     uint32_t propagation_delay = sync_beacon.GetPropagationDelay();
-    uint32_t time_on_air_ms = CalculateTimeOnAir(sync_beacon.GetTotalSize());
+    // cuongbh
+    uint32_t time_on_air_ms = CalculateTimeOnAir(sync_beacon.GetTotalSize() +
+        LORAMESHER_AES_MIC_LEN);
     uint32_t original_timing =
         sync_beacon.CalculateOriginalTiming(corrected_reception_timestamp);
     uint32_t estimated_nm_time = original_timing - time_on_air_ms;
 
-    LOG_DEBUG(
+    LOG_INFO(
         "%s sync beacon timing calculation: "
         "reception_time=%u ms, corrected_reception=%u ms, propagation_delay=%u "
         "ms, ToA=%u ms, "
@@ -959,12 +1013,10 @@ Result NetworkService::PerformTimingSynchronization(
         int32_t drift =
             static_cast<int32_t>(estimated_nm_time - current_sf_start);
         uint32_t abs_drift = static_cast<uint32_t>(std::abs(drift));
-        uint32_t drift_threshold = config_.guard_time_ms / 2;
 
         if (abs_drift < drift_threshold) {
             LOG_DEBUG(
-                "%s: drift %dms < threshold %ums (guard_time/2), skipping "
-                "resync",
+                "%s: drift %dms < threshold %ums, skipping resync",
                 context_name.c_str(), drift, drift_threshold);
 
             if (pre_start_action) {
@@ -1065,7 +1117,7 @@ bool NetworkService::UpdateNetworkTopology(bool /* notify_superframe */) {
     // Remove inactive nodes
     // size_t removed_count = RemoveInactiveNodes();
     // if (removed_count > 0) {
-    //     LOG_INFO("Removed %zu inactive nodes from network", removed_count);
+    //     LOG_INFO("Removed %u inactive nodes from network", removed_count);
     // }
 
     // // Update routing entries
@@ -1132,13 +1184,17 @@ uint32_t NetworkService::CalculateTimeOnAir(uint8_t message_size) const {
 
 uint32_t NetworkService::CalculateNMTxTimeMs(uint8_t rt_node_count,
                                              uint8_t nm_data_slots) const {
+    // cuongbh
     uint8_t sync_size = static_cast<uint8_t>(
-        BaseHeader::Size() + SyncBeaconHeader::SyncBeaconFieldsSize());
+        BaseHeader::Size() + SyncBeaconHeader::SyncBeaconFieldsSize() +
+        LORAMESHER_AES_MIC_LEN);
+
     uint8_t rt_entries = (rt_node_count > 0) ? rt_node_count - 1 : 0;
     uint8_t rt_size = static_cast<uint8_t>(std::min(
         BaseHeader::Size() + RoutingTableHeader::RoutingTableFieldsSize() +
-            rt_entries * RoutingTableEntry::Size(),
+            rt_entries * RoutingTableEntry::Size() + LORAMESHER_AES_MIC_LEN,
         static_cast<size_t>(255)));
+
     return CalculateTimeOnAir(sync_size) + CalculateTimeOnAir(rt_size) +
            nm_data_slots * CalculateTimeOnAir(config_.max_packet_size);
 }
@@ -1307,7 +1363,7 @@ Result NetworkService::ProcessJoinRequest(const BaseMessage& message,
 
     // If queue is full, tell the node to retry next superframe
     if (pending_joins_.size() >= kMaxPendingJoins) {
-        LOG_INFO("Join queue full (%zu/%zu), sending RETRY_LATER to 0x%04X",
+        LOG_INFO("Join queue full (%u/%u), sending RETRY_LATER to 0x%04X",
                  pending_joins_.size(), kMaxPendingJoins, source);
         return SendJoinResponse(source, JoinResponseHeader::RETRY_LATER, 0,
                                 sponsor_address);
@@ -1344,7 +1400,7 @@ Result NetworkService::ProcessJoinRequest(const BaseMessage& message,
     pending_joins_.push_back(*join_request_opt);
 
     LOG_INFO(
-        "Join request from 0x%04X buffered (%zu/%zu) for next superframe, "
+        "Join request from 0x%04X buffered (%u/%u) for next superframe, "
         "allocated %d slots",
         source, pending_joins_.size(), kMaxPendingJoins, allocated_slots);
 
@@ -1652,7 +1708,7 @@ Result NetworkService::ProcessDataMessage(const BaseMessage& message,
     // Deserialize the data message
     auto data_msg_opt = DataMessage::CreateFromBaseMessage(message);
     if (!data_msg_opt) {
-        LOG_ERROR("Failed to deserialize DATA message");
+        LOG_DEBUG("Failed to deserialize DATA message");
         return Result(LoraMesherErrorCode::kSerializationError,
                       "Failed to deserialize data message");
     }
@@ -1666,7 +1722,7 @@ Result NetworkService::ProcessDataMessage(const BaseMessage& message,
 
     LOG_DEBUG(
         "DATA message: src=0x%04X, dest=0x%04X, next_hop=0x%04X, "
-        "my_addr=0x%04X, ttl=%u, seq=%u, payload_size=%zu",
+        "my_addr=0x%04X, ttl=%u, seq=%u, payload_size=%u",
         original_src, final_dest, next_hop, node_address_, ttl, seq_num,
         data_msg.GetPayload().size());
 
@@ -1697,9 +1753,38 @@ Result NetworkService::ProcessDataMessage(const BaseMessage& message,
     // We are the next hop - check if we are also the final destination
     if (final_dest == node_address_) {
         // Deliver to application layer
+        // cuongbh
+        if(GetState() != ProtocolState::NORMAL_OPERATION) Result::Success();
+        #if LORAMESHER_CFG_AES
+        const std::vector<uint8_t>& payload = data_msg.GetPayload();
+        if(payload.size() <= LORAMESHER_AES_MIC_LEN)
+            return Result(LoraMesherErrorCode::kInvalidArgument, "Invalid payload size");
+
+        std::vector<uint8_t> decrypted(payload.size() - LORAMESHER_AES_MIC_LEN);
+        esp_err_t err = DecryptAppData((BaseMessage&)message, nullptr, 
+            {(uint8_t*)payload.data(), payload.size()}, decrypted 
+        );
+
+        if(err == ESP_OK) {
+            LOG_INFO(
+                "DATA reached final destination: src=0x%04X, dest=0x%04X, seq=%u, "
+                "payload_size=%u",
+                original_src, final_dest, seq_num, decrypted.size());
+
+            if (data_received_callback_) {
+                data_received_callback_(original_src, decrypted);
+                LOG_DEBUG("DATA delivered to application layer");
+            } else {
+                LOG_WARNING("No data callback registered - DATA dropped");
+            }
+        } else {
+            LOG_ERROR("DATA decryption FAILED");
+        }
+
+        #else
         LOG_INFO(
             "DATA reached final destination: src=0x%04X, dest=0x%04X, seq=%u, "
-            "payload_size=%zu",
+            "payload_size=%u",
             original_src, final_dest, seq_num, data_msg.GetPayload().size());
 
         if (data_received_callback_) {
@@ -1708,6 +1793,8 @@ Result NetworkService::ProcessDataMessage(const BaseMessage& message,
         } else {
             LOG_WARNING("No data callback registered - DATA dropped");
         }
+        #endif // LORAMESHER_CFG_AES
+
     } else {
         // TTL check before forwarding
         if (ttl <= 1) {
@@ -1772,8 +1859,14 @@ Result NetworkService::ForwardDataMessage(const DataMessage& original_msg) {
     return Result::Success();
 }
 
+// cuongbh
+#if LORAMESHER_CFG_AES
+Result NetworkService::SendData(
+    AddressType destination, const std::vector<uint8_t>& data, uint8_t appkey_idx) {
+#else
 Result NetworkService::SendData(AddressType destination,
                                 const std::vector<uint8_t>& data) {
+#endif
     // Check if destination is self
     if (destination == node_address_) {
         LOG_WARNING("Cannot send data to self");
@@ -1799,7 +1892,7 @@ Result NetworkService::SendData(AddressType destination,
                          ? config_.max_packet_size - data_header_overhead
                          : 0;
         LOG_WARNING(
-            "DATA payload %zu B exceeds MTU %zu B (max_packet_size=%u); "
+            "DATA payload %u B exceeds MTU %u B (max_packet_size=%u); "
             "rejected",
             data.size(), mtu, static_cast<unsigned>(config_.max_packet_size));
         return Result(LoraMesherErrorCode::kInvalidParameter,
@@ -1836,10 +1929,14 @@ Result NetworkService::SendData(AddressType destination,
     AddToMessageCache(node_address_, message_seq_);
 
     LOG_INFO(
-        "Sending DATA to 0x%04X via 0x%04X (ttl=%u, seq=%u), payload_size=%zu",
+        "Sending DATA to 0x%04X via 0x%04X (ttl=%u, seq=%u), payload_size=%u",
         destination, next_hop, ttl, message_seq_, data.size());
 
     auto base_msg = std::make_unique<BaseMessage>(data_msg->ToBaseMessage());
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    base_msg->SetAppKeyIdx(appkey_idx);
+    #endif
     Result queue_result = message_queue_service_->AddMessageToQueue(
         SlotAllocation::SlotType::TX, std::move(base_msg));
     if (!queue_result) {
@@ -1883,11 +1980,26 @@ Result NetworkService::ProcessBroadcastMessage(
     AddToMessageCache(source, seq_num);
 
     // Deliver to application layer
-    LOG_INFO("BROADCAST from 0x%04X (ttl=%u, seq=%u), payload_size=%zu", source,
+    LOG_INFO("BROADCAST from 0x%04X (ttl=%u, seq=%u), payload_size=%u", source,
              ttl, seq_num, bcast.GetPayload().size());
 
     if (data_received_callback_) {
+        // cuongbh
+        if(GetState() != ProtocolState::NORMAL_OPERATION) Result::Success();
+        #if LORAMESHER_CFG_AES
+        const std::vector<uint8_t>& payload = bcast.GetPayload();
+        if(payload.size() <= LORAMESHER_AES_MIC_LEN)
+            return Result(LoraMesherErrorCode::kInvalidArgument, "Invalid payload size");
+
+        std::vector<uint8_t> decrypted(payload.size() - LORAMESHER_AES_MIC_LEN);
+        esp_err_t err = DecryptAppData((BaseMessage&)message, nullptr, 
+            {(uint8_t*)payload.data(), payload.size()}, decrypted 
+        );
+
+        if(err == ESP_OK) data_received_callback_(source, decrypted);
+        #else
         data_received_callback_(source, bcast.GetPayload());
+        #endif // LORAMESHER_CFG_AES
     } else {
         LOG_WARNING("No data callback registered - broadcast dropped");
     }
@@ -1900,7 +2012,12 @@ Result NetworkService::ProcessBroadcastMessage(
     return Result::Success();
 }
 
+// cuongbh
+#if LORAMESHER_CFG_AES
+Result NetworkService::SendBroadcast(std::span<const uint8_t> data, uint8_t appkey_idx) {
+#else
 Result NetworkService::SendBroadcast(std::span<const uint8_t> data) {
+#endif
     if (state_ != ProtocolState::NORMAL_OPERATION &&
         state_ != ProtocolState::NETWORK_MANAGER) {
         LOG_WARNING("Cannot broadcast in state %d, not in normal operation",
@@ -1927,10 +2044,14 @@ Result NetworkService::SendBroadcast(std::span<const uint8_t> data) {
     // Prevent self-receive if we hear our own broadcast
     AddToMessageCache(node_address_, message_seq_);
 
-    LOG_INFO("Sending BROADCAST (ttl=%u, seq=%u), payload_size=%zu", ttl,
+    LOG_INFO("Sending BROADCAST (ttl=%u, seq=%u), payload_size=%u", ttl,
              message_seq_, data.size());
 
     auto base_msg = std::make_unique<BaseMessage>(bcast->ToBaseMessage());
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    base_msg->SetAppKeyIdx(appkey_idx);
+    #endif
     Result queue_result = message_queue_service_->AddMessageToQueue(
         SlotAllocation::SlotType::TX, std::move(base_msg));
     if (!queue_result) {
@@ -2294,7 +2415,7 @@ Result NetworkService::UpdateSlotTable() {
         for (size_t j = 0; j < slot_data_number; j++) {
             if (slot_index >= slot_count_) {
                 LOG_ERROR(
-                    "Slot index %zu out of bounds for node 0x%04X, skipping",
+                    "Slot index %u out of bounds for node 0x%04X, skipping",
                     slot_index, addr);
                 return Result(LoraMesherErrorCode::kInvalidState,
                               "Slot index out of bounds");
@@ -2438,14 +2559,14 @@ void NetworkService::LogSlotTable() const {
 
         if (slot.type == SlotAllocation::SlotType::TX) {
             if (run_start == i)
-                Append("TX:#%zu(self)", run_start);
+                Append("TX:#%u(self)", run_start);
             else
-                Append("TX:#%zu-%zu(self)", run_start, i);
+                Append("TX:#%u-%u(self)", run_start, i);
         } else {
             if (run_start == i)
-                Append("RX:#%zu(%04X)", run_start, slot.target_address);
+                Append("RX:#%u(%04X)", run_start, slot.target_address);
             else
-                Append("RX:#%zu-%zu(%04X)", run_start, i, slot.target_address);
+                Append("RX:#%u-%u(%04X)", run_start, i, slot.target_address);
         }
         i++;
     }
@@ -2558,7 +2679,7 @@ Result NetworkService::SetJoiningSlots() {
     float duty_cycle = (float)active_slots / slot_count_ * 100.0f;
 
     LOG_INFO(
-        "Set joining slots: %zu active + %zu sleep = %zu total (%.1f%% duty "
+        "Set joining slots: %u active + %u sleep = %u total (%.1f%% duty "
         "cycle) - synchronized with network",
         active_slots, slot_count_ - active_slots, slot_count_, duty_cycle);
 
@@ -3177,9 +3298,6 @@ void NetworkService::SetSyncBeaconPreSendCallback(BaseMessage& base_msg) {
             return;
         }
         std::memcpy(payload.data() + kOffset, &actual_time, sizeof(uint32_t));
-
-        LOG_DEBUG("Pre-send callback: updated propagation_delay to %u ms",
-                  actual_time);
     });
 }
 
@@ -3449,7 +3567,7 @@ Result NetworkService::ApplyPendingJoin() {
         return Result::Success();
     }
 
-    LOG_INFO("Applying %zu pending join request(s) at superframe boundary",
+    LOG_INFO("Applying %u pending join request(s) at superframe boundary",
              pending_joins_.size());
 
     // Re-establish routes for all pending joins before rebuilding the slot table.
@@ -3780,7 +3898,7 @@ void NetworkService::ResetNetworkState() {
     // Reset to initial state
     SetState(ProtocolState::INITIALIZING);
 
-    LOG_DEBUG("Network state reset - cleared %zu nodes and %zu slots",
+    LOG_DEBUG("Network state reset - cleared %u nodes and %u slots",
               node_count, slot_count);
 }
 
@@ -4063,6 +4181,402 @@ Result NetworkService::ApplyRoleChange(NodeRole new_role) {
     }
     return Result::Success();
 }
+
+// cuongbh
+#if LORAMESHER_CFG_AES
+esp_err_t NetworkService::SetAppKey(
+    std::vector<std::array<uint8_t, AES128_KEY_SIZE>>& app_keys)
+{
+    if(!app_keys.size()) return ESP_FAIL;
+    app_keys_ = &app_keys;
+    return ESP_OK;
+}
+
+esp_err_t NetworkService::SetNetKey(std::span<uint8_t> key) {
+    if(!key.data() || key.size() != AES128_KEY_SIZE) return ESP_FAIL;
+    net_key_ = key;
+    return ESP_OK;
+}
+
+esp_err_t NetworkService::DecryptAppData(BaseMessage & msg, uint16_t *found_key_idx,
+    std::span<uint8_t> encrypted, std::span<uint8_t> decrypted) 
+{
+    uint8_t nonce[LORAMESHER_AES_NONCE_LEN] = {0};
+    BaseNonce nonce_obj = BaseNonce::CreateAppNonce(msg.GetNetSeq(),
+        msg.GetSource(), network_id_, iv_index_);
+    utils::ByteSerializer nonce_serializer(nonce, sizeof(nonce));
+    if(!nonce_obj.Serialize(nonce_serializer)) {
+        LOG_ERROR("Nonce serialize FAILED");
+        return ESP_FAIL;
+    }
+    //LOG_INFO("AppNonce: %s", cth::hex_str(nonce, sizeof(nonce)).c_str());
+
+    int err;
+    for(uint16_t i=0; i < app_keys_->size(); i++) {
+        std::array<uint8_t, AES128_KEY_SIZE>& appkey = app_keys_->at(i);
+        err = cth::aes_ccm128_decrypt(appkey,
+            {nonce, sizeof(nonce)}, {}, encrypted, decrypted
+        );
+        if(!err) {
+            if(found_key_idx) *found_key_idx = i;
+            return ESP_OK;
+        }
+    }
+
+    return ESP_FAIL;
+}
+#endif // LORAMESHER_CFG_AES
+
+#if LORAMESHER_CFG_MULTICAST
+const RouteGroup& NetworkService::GetLocalNodeGroup() const {
+    std::lock_guard<std::mutex> lock(network_mutex_);
+    return local_group_;
+}
+
+bool NetworkService::SetLocalNodeGroup(
+    RouteGroup::eOpt opt, AddressType base, uint8_t count) 
+{
+    std::lock_guard<std::mutex> lock(network_mutex_);
+
+    if((local_group_.GetOpt() == opt) && 
+        (local_group_.GetCount() == count) &&
+        local_group_.base == base) return true;
+
+    switch(opt) {
+    case RouteGroup::eOpt::kNoSub:
+        // Without group subscription
+        bzero(&local_group_, sizeof(local_group_));
+        break;
+
+    case RouteGroup::eOpt::kBaseWithCountAsRange:
+        if(base < kGroupAddrBegin || base > kGroupAddrEnd ||
+            count >= RouteGroup::kCountValueMax) return false;
+        local_group_.Set(opt, count, base);
+        break;
+
+    case RouteGroup::eOpt::kBaseAsBitmapWithCountOffset:
+        // kGroupAddrBegin as base
+        if(base == 0 || count >= RouteGroup::kCountValueMax) return false;
+        local_group_.Set(opt, count, base);
+        break;
+
+    case RouteGroup::eOpt::kBaseWithCountAsBitmap:
+        if(base < kGroupAddrBegin || base > kGroupAddrEnd || 
+            count == 0 || count >= RouteGroup::kCountValueMax) return false;
+        local_group_.Set(opt, count, base);
+        break;
+
+    default:
+        return false;
+    }
+    
+    LOG_INFO("Updated local node group, config: 0x%.2X_%.2X, base: 0x%.4X",
+        opt, count, base);
+    return true;
+}
+    
+bool NetworkService::IsDestExisted(AddressType dest, uint16_t caps_bitmap) {
+    std::lock_guard<std::mutex> lock(network_mutex_);
+
+    auto *rt = static_cast<DistanceVectorRoutingTable*>(routing_table_.get());
+    bool result = rt->FindDestWithCapsAndGroup(dest, caps_bitmap, 0);
+    /*
+    // No slot table yet (discovery phase) — use routing table as-is
+    if (slot_count_ == 0 || best == 0) {
+        return best;
+    }
+
+    const bool best_is_tdma = IsTDMANeighbor(best);
+    */
+    return result;
+}
+
+#if LORAMESHER_CFG_AES
+Result NetworkService::SendMulticast(AddressType dest, const std::vector<uint8_t>& data, 
+    const MessageGroup &group, uint8_t ttl, uint8_t appkey_idx) 
+{
+    if(!DataMulticastMessage::CheckGroup(dest, group)) 
+        return Result(LoraMesherErrorCode::kInvalidParameter, "CheckGroup failed");
+
+    if(state_ != ProtocolState::NORMAL_OPERATION &&
+        state_ != ProtocolState::NETWORK_MANAGER) {
+        LOG_WARNING("Cannot send data in state %d, not in normal operation",
+                    static_cast<int>(state_));
+        return Result(LoraMesherErrorCode::kInvalidState,
+                      "Cannot send data outside normal operation");
+    }
+
+    // Enforce the per-packet MTU for the active radio settings. The slot is
+    // sized to ToA(max_packet_size); a larger packet could never be
+    // transmitted and would otherwise be re-queued every superframe forever.
+    const size_t header_overhead =
+        BaseHeader::Size() + DataMulticastHeader::DataFieldsSize();
+    uint16_t total_sz = data.size() + header_overhead + 2*LORAMESHER_AES_MIC_LEN;
+
+    if(total_sz > config_.max_packet_size) {
+        size_t mtu = (config_.max_packet_size > header_overhead)
+                         ? config_.max_packet_size - header_overhead
+                         : 0;
+        LOG_WARNING(
+            "DATA payload %u B exceeds MTU %u B (max_packet_size=%u); "
+            "rejected",
+            data.size(), mtu, static_cast<unsigned>(config_.max_packet_size));
+        return Result(LoraMesherErrorCode::kInvalidParameter,
+                      "Payload exceeds max packet size for current SF");
+    }
+
+
+    switch(group.GetOpt()) {
+    case MessageGroup::eOpt::kGroupRangeWithCap:
+    case MessageGroup::eOpt::kGroupBitmap: {
+        // Check subscribed groups of all nodes in my routing table. 
+        // Only one matched is ok.
+        break;
+    }
+
+    case MessageGroup::eOpt::kNodeRangeWithCap: {
+        std::vector<AddressType> dest_list;
+        group.Populate(dest, dest_list);
+        if(group.base) {
+            // Caps bitmap. Check dest existed AND its caps
+            
+        } else {
+            // No bitmap set. Only check dest existed
+        }
+        break;
+    }
+
+    case MessageGroup::eOpt::kNodeBitmap: {
+        // dest must exist routing table. Only one of dests matched is ok.
+        std::vector<AddressType> dest_list;
+        dest_list.reserve(MessageGroup::kBitmapBitNum);
+        group.Populate(dest, dest_list);
+
+        std::erase_if(dest_list, [this](AddressType d) {
+            return (d == node_address_) || !IsDestExisted(d); 
+        });
+        
+        Serial.printf("dest_list result: ");        
+        for(auto& d : dest_list) {
+            Serial.printf("0x%.4X ", d);
+        }
+        Serial.printf("\n");
+        if(!dest_list.size()) return Result(LoraMesherErrorCode::kNoRoute);
+        break;
+    }
+
+    case MessageGroup::eOpt::kCapBitmap: {
+        // Check capabilities of all nodes in my routing table
+        break;
+    }
+
+    default:
+        return Result(LoraMesherErrorCode::kInvalidParameter);
+    }
+
+    // Assign TTL and sequence number
+    message_seq_++;
+    if(!ttl) {
+        ttl = (config_.max_hops > 0)
+                ? static_cast<uint8_t>(std::min(2u * config_.max_hops, 255u))
+                : kDefaultTTL;
+    }
+
+    auto data_msg = DataMulticastMessage::Create(
+        dest, node_address_, group, data, ttl, message_seq_);
+    if(!data_msg) {
+        LOG_ERROR("Failed to create DATA_MULTICAST message, dest: 0x%04X, group: "
+            "%d 0x%02X 0x%04X", dest, group.GetOpt(), group.GetCount(), group.base);
+        return Result(LoraMesherErrorCode::kMemoryError,
+                      "Failed to create data message");
+    }
+
+    // Prevent self-receive if we hear our own message
+    AddToMessageCache(node_address_, message_seq_);
+
+    LOG_INFO(
+        "Sending DATA_MULTICAST to dest: 0x%04X, group: %d 0x%02X 0x%04X "
+        "(ttl=%u, seq=%u), payload_size=%u",
+        dest, group.GetOpt(), group.GetCount(), group.base, 
+        ttl, message_seq_, data.size());
+
+    auto base_msg = std::make_unique<BaseMessage>(data_msg->ToBaseMessage());
+    base_msg->SetAppKeyIdx(appkey_idx);
+
+    Result queue_result = message_queue_service_->AddMessageToQueue(
+        SlotAllocation::SlotType::TX, std::move(base_msg));
+    if(!queue_result) {
+        LOG_ERROR("Failed to queue DATA_MULTICAST for dest=0x%04X, "
+            "group=%d 0x%02X 0x%04X: %s",
+            dest, group.GetOpt(), group.GetCount(), group.base,
+            queue_result.GetErrorMessage().c_str());
+        return queue_result;
+    }
+
+    return Result::Success();
+}
+#endif // LORAMESHER_CFG_AES
+
+Result NetworkService::ProcessDataMulticastMessage(
+    const BaseMessage& message, uint32_t reception_timestamp) 
+{
+    // Deserialize the data message
+    auto data_msg_opt = DataMulticastMessage::CreateFromBaseMessage(message);
+    if(!data_msg_opt) {
+        LOG_DEBUG("Failed to deserialize DATA_MULTICAST message");
+        return Result(LoraMesherErrorCode::kSerializationError,
+                      "Failed to deserialize data message");
+    }
+
+    const DataMulticastMessage& data_msg = *data_msg_opt;
+    const MessageGroup& group = data_msg.GetGroup();
+    AddressType final_dest = data_msg.GetDestination();
+    AddressType original_src = data_msg.GetSource();
+    uint8_t seq_num = data_msg.GetSeqNum();
+    uint8_t ttl = data_msg.GetTTL();
+
+    LOG_INFO(
+        "DATA_MULTICAST message: src=0x%04X, dest=0x%04X, group=%d 0x%02X 0x%04X,"
+        "my_addr=0x%04X, ttl=%u, seq=%u, payload_size=%u",
+        original_src, final_dest, group.GetOpt(), group.GetCount(), group.base, 
+        node_address_, ttl, seq_num, data_msg.GetPayload().size());
+
+    // Ignore our own messages heard back
+    if(original_src == node_address_) {
+        LOG_INFO("Ignoring own data message (seq=%u)", seq_num);
+        return Result::Success();
+    }
+
+    // De-duplication check (prevents loops)
+    if(IsMessageDuplicate(original_src, seq_num)) {
+        LOG_INFO("Dropping duplicate DATA_MULTICAST from 0x%04X seq=%u", 
+            original_src, seq_num);
+        return Result::Success();
+    }
+
+    /*
+    // Check if we are the intended next hop (before caching — overheard
+    // packets must not poison the dedup table or legitimate forwarded
+    // copies addressed to us will be falsely dropped)
+    if (next_hop != node_address_) {
+        LOG_DEBUG("DATA not for this node (next_hop=0x%04X), ignoring",
+                  next_hop);
+        return Result::Success();
+    }
+
+    AddToMessageCache(original_src, seq_num);
+
+    // We are the next hop - check if we are also the final destination
+    if (final_dest == node_address_) {
+        // Deliver to application layer
+        // cuongbh
+        if(GetState() != ProtocolState::NORMAL_OPERATION) Result::Success();
+        #if LORAMESHER_CFG_AES
+        const std::vector<uint8_t>& payload = data_msg.GetPayload();
+        if(payload.size() <= LORAMESHER_AES_MIC_LEN)
+            return Result(LoraMesherErrorCode::kInvalidArgument, "Invalid payload size");
+
+        std::vector<uint8_t> decrypted(payload.size() - LORAMESHER_AES_MIC_LEN);
+        esp_err_t err = DecryptAppData((BaseMessage&)message, nullptr, 
+            {(uint8_t*)payload.data(), payload.size()}, decrypted 
+        );
+
+        if(err == ESP_OK) {
+            LOG_INFO(
+                "DATA reached final destination: src=0x%04X, dest=0x%04X, seq=%u, "
+                "payload_size=%u",
+                original_src, final_dest, seq_num, decrypted.size());
+
+            if (data_received_callback_) {
+                data_received_callback_(original_src, decrypted);
+                LOG_DEBUG("DATA delivered to application layer");
+            } else {
+                LOG_WARNING("No data callback registered - DATA dropped");
+            }
+        } else {
+            LOG_ERROR("DATA decryption FAILED");
+        }
+
+        #else
+        LOG_INFO(
+            "DATA reached final destination: src=0x%04X, dest=0x%04X, seq=%u, "
+            "payload_size=%u",
+            original_src, final_dest, seq_num, data_msg.GetPayload().size());
+
+        if (data_received_callback_) {
+            data_received_callback_(original_src, data_msg.GetPayload());
+            LOG_DEBUG("DATA delivered to application layer");
+        } else {
+            LOG_WARNING("No data callback registered - DATA dropped");
+        }
+        #endif // LORAMESHER_CFG_AES
+
+    } else {
+        // TTL check before forwarding
+        if (ttl <= 1) {
+            LOG_WARNING(
+                "DATA TTL expired: src=0x%04X, dest=0x%04X, seq=%u, dropping",
+                original_src, final_dest, seq_num);
+            return Result::Success();
+        }
+        // Forward to next hop toward final destination
+        LOG_INFO("Forwarding DATA: src=0x%04X, dest=0x%04X, seq=%u, ttl=%u",
+                 original_src, final_dest, seq_num, ttl);
+        return ForwardDataMessage(data_msg);
+    }
+    */
+    return Result::Success();
+}
+
+/*
+Result NetworkService::ForwardDataMulticastMessage(const DataMessage& original_msg) {
+    // Find the next hop toward the final destination
+    AddressType new_next_hop = FindNextHop(original_msg.GetDestination());
+
+    if (new_next_hop == 0) {
+        LOG_ERROR("No route to dest=0x%04X for forwarding: src=0x%04X, seq=%u",
+                  original_msg.GetDestination(), original_msg.GetSource(),
+                  original_msg.GetSeqNum());
+        return Result(LoraMesherErrorCode::kNoRoute,
+                      "No route to destination for forwarding");
+    } else if (new_next_hop == original_msg.GetSource()) {
+        LOG_ERROR(
+            "Next hop for forwarding is the original sender (0x%04X) - "
+            "potential routing loop, dropping message: src=0x%04X, "
+            "dest=0x%04X, seq=%u",
+            new_next_hop, original_msg.GetSource(),
+            original_msg.GetDestination(), original_msg.GetSeqNum());
+        return Result(
+            LoraMesherErrorCode::kNoRoute,
+            "Next hop is the original sender, potential routing loop");
+    }
+
+    auto forwarded_msg =
+        DataMessage::CreateForwarded(original_msg, new_next_hop);
+    if (!forwarded_msg) {
+        LOG_WARNING("DATA TTL expired during forwarding, dropping");
+        return Result::Success();
+    }
+
+    LOG_DEBUG(
+        "Forwarding DATA: dest=0x%04X, src=0x%04X, next_hop=0x%04X, ttl=%u",
+        original_msg.GetDestination(), original_msg.GetSource(), new_next_hop,
+        forwarded_msg->GetTTL());
+
+    auto base_msg =
+        std::make_unique<BaseMessage>(forwarded_msg->ToBaseMessage());
+    Result queue_result = message_queue_service_->AddMessageToQueue(
+        SlotAllocation::SlotType::TX, std::move(base_msg));
+    if (!queue_result) {
+        LOG_ERROR("Failed to queue forwarded DATA: %s",
+                  queue_result.GetErrorMessage().c_str());
+        return queue_result;
+    }
+
+    return Result::Success();
+}
+*/
+#endif // LORAMESHER_CFG_MULTICAST
 
 }  // namespace lora_mesh
 }  // namespace protocols

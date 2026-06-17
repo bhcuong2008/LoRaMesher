@@ -654,7 +654,7 @@ bool SuperframeService::CreateUpdateTask() {
     }
 
     bool task_created =
-        GetRTOS().CreateTask(UpdateTaskFunction, "SuperframeUpdate",
+        GetRTOS().CreateTask(UpdateTaskFunction, LORAMESHER_SUPERFRAME_TASK_NAME,
                              config::TaskConfig::kSuperframeStackSize /
                                  config::TaskConfig::kStackBytesPerWord,
                              this, TASK_PRIORITY, &update_task_handle_);
@@ -696,13 +696,13 @@ void SuperframeService::UpdateTaskFunction(void* param) {
     // Set node address for this task's logging context
     if (service->node_address_ != 0) {
         char address_str[8];
-        snprintf(address_str, sizeof(address_str), "0x%04X",
+        snprintf(address_str, sizeof(address_str), "%04X",  // cuongbh
                  service->node_address_);
         rtos.SetCurrentTaskNodeAddress(address_str);
     }
 
     utils::TaskMonitor::RegisterCurrentTask(
-        "SuperframeUpdate", config::TaskConfig::kSuperframeStackSize);
+        LORAMESHER_SUPERFRAME_TASK_NAME, config::TaskConfig::kSuperframeStackSize); // cuongbh
 
     // Task loop with queue-based efficient waiting
     SuperframeNotificationType notification;

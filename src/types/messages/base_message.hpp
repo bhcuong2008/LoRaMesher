@@ -18,6 +18,9 @@
 #include "utils/byte_operations.h"
 #include "utils/compat/span.hpp"
 
+// cuongbh
+#include "types/messages/base_nonce.hpp"
+
 namespace loramesher {
 
 /**
@@ -159,7 +162,21 @@ class BaseMessage {
      *
      * @return Size in bytes including header and payload
      */
-    size_t GetTotalSize() const { return header_.GetSize() + payload_size_; }
+    // cuongbh
+    size_t GetTotalSize() const { 
+        return header_.GetSize() + payload_size_ + LORAMESHER_AES_MIC_LEN;
+    }
+
+    #if LORAMESHER_CFG_AES
+    void SetNetSeq(uint32_t seq) { header_.SetNetSeq(seq); }
+    uint32_t GetNetSeq() const { return header_.GetNetSeq(); }
+
+    std::optional<std::vector<uint8_t>> Serialize(
+        std::span<uint8_t> key, std::span<uint8_t> nonce) const;
+
+    void SetAppKeyIdx(uint8_t appkey_idx) { appkey_idx_ = appkey_idx; }
+    uint8_t GetAppKeyIdx() { return appkey_idx_; }
+    #endif
 
     /**
      * @brief Serializes the complete message
@@ -232,6 +249,11 @@ class BaseMessage {
     /// Fixed-size payload array — avoids heap fragmentation on ESP32
     uint8_t payload_data_[kMaxPayloadSize] = {};
     uint8_t payload_size_ = 0;  ///< Actual number of bytes in payload_data_
+
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    uint8_t appkey_idx_ = 0;
+    #endif
 
     ///< Optional callback to invoke before transmission
     std::function<void(BaseMessage&)> pre_send_callback_;

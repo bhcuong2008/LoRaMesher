@@ -297,6 +297,11 @@ class IRadio {
      * @return RadioState Current state of the radio
      */
     virtual RadioState getState() = 0;
+
+    // cuongbh
+    virtual IRadio* GetCurrentModule() { return nullptr; }
+    virtual bool IsInitialized() { return false; }
+    virtual uint16_t GetErrorCnt() { return 0xFFFF; }
 };
 
 }  // namespace radio

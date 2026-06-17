@@ -30,7 +30,7 @@ std::optional<RoutingTableMessage> RoutingTableMessage::CreateFromBaseMessage(
 
     auto payload = message.GetPayload();
     if (payload.size() < RoutingTableHeader::RoutingTableFieldsSize()) {
-        LOG_ERROR("Payload too small for routing table fields: %zu < %zu",
+        LOG_ERROR("Payload too small for routing table fields: %u < %u",
                   payload.size(), RoutingTableHeader::RoutingTableFieldsSize());
         return std::nullopt;
     }
@@ -43,11 +43,25 @@ std::optional<RoutingTableMessage> RoutingTableMessage::CreateFromBaseMessage(
     auto source_capabilities = deserializer.ReadUint8();
     auto source_allocated_data_slots = deserializer.ReadUint8();
 
+    // cuongbh
+    #if LORAMESHER_CFG_MULTICAST
+    auto source_group_base = deserializer.ReadUint16();
+    auto source_group_config = deserializer.ReadUint8();
+
+    if (!network_manager || !table_version || !entry_count_opt ||
+        !source_capabilities || !source_allocated_data_slots ||
+        !source_group_base || !source_group_config) {
+        LOG_ERROR("Failed to read routing table header fields");
+        return std::nullopt;
+    }
+
+    #else
     if (!network_manager || !table_version || !entry_count_opt ||
         !source_capabilities || !source_allocated_data_slots) {
         LOG_ERROR("Failed to read routing table header fields");
         return std::nullopt;
     }
+    #endif
 
     uint8_t entry_count = *entry_count_opt;
     if (entry_count > kMaxRoutingEntries) {
@@ -60,7 +74,7 @@ std::optional<RoutingTableMessage> RoutingTableMessage::CreateFromBaseMessage(
                               entry_count * RoutingTableEntry::Size();
     if (payload.size() < required_payload) {
         LOG_ERROR(
-            "Truncated routing table: %zu payload bytes but need %zu for %d "
+            "Truncated routing table: %u payload bytes but need %u for %d "
             "entries",
             payload.size(), required_payload, entry_count);
         return std::nullopt;
@@ -76,15 +90,59 @@ std::optional<RoutingTableMessage> RoutingTableMessage::CreateFromBaseMessage(
         entries[i] = *entry;
     }
 
+    // cuongbh
+    #if LORAMESHER_CFG_MULTICAST
+    RoutingTableHeader header(message.GetDestination(), message.GetSource(),
+                              *network_manager, *table_version, entry_count,
+                              *source_capabilities,
+                              *source_allocated_data_slots,
+                              {.base=*source_group_base, .config=*source_group_config});
+    #else
     RoutingTableHeader header(message.GetDestination(), message.GetSource(),
                               *network_manager, *table_version, entry_count,
                               *source_capabilities,
                               *source_allocated_data_slots);
+    #endif
 
     return RoutingTableMessage(header, std::span<const RoutingTableEntry>(
                                            entries.data(), entry_count));
 }
 
+// cuongbh
+#if LORAMESHER_CFG_MULTICAST
+std::optional<RoutingTableMessage> RoutingTableMessage::Create(
+    AddressType dest, AddressType src, AddressType network_manager_addr,
+    uint8_t table_version, const std::vector<RoutingTableEntry>& entries,
+    uint8_t source_capabilities, uint8_t source_allocated_data_slots,
+    const RouteGroup& source_group) {
+
+    // Check if the number of entries fits
+    if (entries.size() > kMaxRoutingEntries) {
+        LOG_ERROR("Too many routing table entries: %u (max %d)",
+                  entries.size(), kMaxRoutingEntries);
+        return std::nullopt;
+    }
+
+    // Create the header with the correct number of entries
+    RoutingTableHeader header(dest, src, network_manager_addr, table_version,
+                              static_cast<uint8_t>(entries.size()),
+                              source_capabilities, source_allocated_data_slots,
+                              source_group);
+
+    LOG_DEBUG(
+        "Created routing table message "
+        "src: 0x%04X, dest: 0x%04X, NM: 0x%04X, "
+        "table v.: %d, entry count: %d, caps: 0x%02X, data_slots: %d, "
+        "source group: %d 0x%02X 0x%04X",
+        src, dest, network_manager_addr, table_version,
+        static_cast<int>(entries.size()), source_capabilities,
+        source_allocated_data_slots,
+        source_group.GetOpt(), source_group.GetCount(), source_group.base);
+
+    return RoutingTableMessage(header, entries);
+}
+
+#else
 std::optional<RoutingTableMessage> RoutingTableMessage::Create(
     AddressType dest, AddressType src, AddressType network_manager_addr,
     uint8_t table_version, const std::vector<RoutingTableEntry>& entries,
@@ -92,7 +150,7 @@ std::optional<RoutingTableMessage> RoutingTableMessage::Create(
 
     // Check if the number of entries fits
     if (entries.size() > kMaxRoutingEntries) {
-        LOG_ERROR("Too many routing table entries: %zu (max %d)",
+        LOG_ERROR("Too many routing table entries: %u (max %d)",
                   entries.size(), kMaxRoutingEntries);
         return std::nullopt;
     }
@@ -112,6 +170,7 @@ std::optional<RoutingTableMessage> RoutingTableMessage::Create(
 
     return RoutingTableMessage(header, entries);
 }
+#endif
 
 std::optional<RoutingTableMessage> RoutingTableMessage::CreateFromSerialized(
     const std::vector<uint8_t>& data) {
@@ -122,7 +181,7 @@ std::optional<RoutingTableMessage> RoutingTableMessage::CreateFromSerialized(
 
     // Check minimum size requirements for header
     if (data.size() < kMinHeaderSize) {
-        LOG_ERROR("Data too small for routing table message: %zu < %zu",
+        LOG_ERROR("Data too small for routing table message: %u < %u",
                   data.size(), kMinHeaderSize);
         return std::nullopt;
     }
@@ -148,7 +207,7 @@ std::optional<RoutingTableMessage> RoutingTableMessage::CreateFromSerialized(
         kMinHeaderSize + entry_count * RoutingTableEntry::Size();
     if (data.size() < required_size) {
         LOG_ERROR(
-            "Truncated routing table: %zu bytes but need %zu for %d entries",
+            "Truncated routing table: %u bytes but need %u for %d entries",
             data.size(), required_size, entry_count);
         return std::nullopt;
     }
@@ -197,6 +256,13 @@ uint8_t RoutingTableMessage::GetSourceCapabilities() const {
     return header_.GetSourceCapabilities();
 }
 
+// cuongbh
+#if LORAMESHER_CFG_MULTICAST
+const RouteGroup& RoutingTableMessage::GetSourceGroup() const {
+    return header_.GetSourceGroup();
+}
+#endif
+
 uint8_t RoutingTableMessage::GetSourceAllocatedDataSlots() const {
     return header_.GetSourceAllocatedDataSlots();
 }
@@ -232,7 +298,7 @@ BaseMessage RoutingTableMessage::ToBaseMessage() const {
     payload_size += entry_count_ * RoutingTableEntry::Size();
 
     if (payload_size > BaseMessage::kMaxPayloadSize) {
-        LOG_ERROR("Routing table message payload too large: %zu > %zu",
+        LOG_ERROR("Routing table message payload too large: %u > %u",
                   payload_size, BaseMessage::kMaxPayloadSize);
         return BaseMessage(header_.GetDestination(), header_.GetSource(),
                            MessageType::ROUTE_TABLE, {});
@@ -247,6 +313,13 @@ BaseMessage RoutingTableMessage::ToBaseMessage() const {
     serializer.WriteUint8(header_.GetEntryCount());
     serializer.WriteUint8(header_.GetSourceCapabilities());
     serializer.WriteUint8(header_.GetSourceAllocatedDataSlots());
+    
+    // cuongbh
+    #if LORAMESHER_CFG_MULTICAST
+    RouteGroup group = header_.GetSourceGroup();
+    serializer.WriteUint16(group.base);
+    serializer.WriteUint8(group.config);
+    #endif
 
     // Serialize all network node routes
     for (uint8_t i = 0; i < entry_count_; ++i) {
@@ -263,7 +336,7 @@ std::optional<std::vector<uint8_t>> RoutingTableMessage::Serialize() const {
     // Calculate total payload size
     size_t total_size = GetTotalPayloadSize() + BaseHeader::Size();
     if (total_size > BaseMessage::kMaxPayloadSize) {
-        LOG_ERROR("Routing table message payload too large: %zu > %zu",
+        LOG_ERROR("Routing table message payload too large: %u > %u",
                   total_size, BaseMessage::kMaxPayloadSize);
         return std::nullopt;
     }

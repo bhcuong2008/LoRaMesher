@@ -25,6 +25,10 @@ struct RouteEntry {
     bool is_valid;            ///< Whether route is currently valid
     uint8_t capabilities =
         0;  ///< Node capabilities bitmap (NodeCapabilities flags)
+    // cuongbh
+    #if LORAMESHER_CFG_MULTICAST
+    RouteGroup group;
+    #endif
     bool is_network_manager =
         false;  ///< Whether this node is the network manager
     float last_rssi =

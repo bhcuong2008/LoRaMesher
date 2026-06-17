@@ -89,6 +89,16 @@ class ByteSerializer {
         data_[offset_++] = (value >> 16) & 0xFF;
         data_[offset_++] = (value >> 24) & 0xFF;
     }
+    
+    // cuongbh
+    void WriteUint24(uint32_t value) {
+        if (offset_ + 3 > capacity_) {
+            throw std::runtime_error("Buffer overflow during write");
+        }
+        data_[offset_++] = value & 0xFF;
+        data_[offset_++] = (value >> 8) & 0xFF;
+        data_[offset_++] = (value >> 16) & 0xFF;
+    }
 
     /**
       * @brief Writes an 8-bit unsigned integer to the buffer
@@ -119,6 +129,10 @@ class ByteSerializer {
       * @return Current position in the buffer
       */
     size_t getOffset() const { return offset_; }
+
+    // cuongbh
+    uint8_t* data() { return data_; }
+    size_t size() { return capacity_; }
 
    private:
     uint8_t* data_;    ///< Pointer to the target buffer
@@ -182,6 +196,19 @@ class ByteDeserializer {
                          (static_cast<uint32_t>(buffer_[offset_ + 2]) << 16) |
                          (static_cast<uint32_t>(buffer_[offset_ + 3]) << 24);
         offset_ += 4;
+        return value;
+    }
+
+    // cuongbh
+    std::optional<uint32_t> ReadUint24() {
+        Result result = ByteOperations::CheckAvailable(buffer_, offset_, 3);
+        if (!result.IsSuccess()) {
+            return std::nullopt;
+        }
+        uint32_t value = static_cast<uint32_t>(buffer_[offset_]) |
+                         (static_cast<uint32_t>(buffer_[offset_ + 1]) << 8) |
+                         (static_cast<uint32_t>(buffer_[offset_ + 2]) << 16);
+        offset_ += 3;
         return value;
     }
 

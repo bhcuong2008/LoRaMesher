@@ -7,6 +7,9 @@
 
 #include "types/messages/base_header.hpp"
 
+// cuongbh
+#include "types/messages/loramesher/data_multicast_header.hpp"
+
 namespace loramesher {
 
 /**
@@ -33,10 +36,19 @@ class RoutingTableHeader : public BaseHeader {
       * @param source_capabilities Source node capabilities bitmap
       * @param source_allocated_data_slots Source node's allocated data slots
       */
+    // cuongbh
+    #if LORAMESHER_CFG_MULTICAST
+    RoutingTableHeader(AddressType dest, AddressType src,
+                       AddressType network_manager_addr, uint8_t table_version,
+                       uint8_t entry_count, uint8_t source_capabilities = 0,
+                       uint8_t source_allocated_data_slots = 0, 
+                       const RouteGroup& source_group = {0});
+    #else
     RoutingTableHeader(AddressType dest, AddressType src,
                        AddressType network_manager_addr, uint8_t table_version,
                        uint8_t entry_count, uint8_t source_capabilities = 0,
                        uint8_t source_allocated_data_slots = 0);
+    #endif
 
     /**
      * @brief Get the network manager address
@@ -65,6 +77,11 @@ class RoutingTableHeader : public BaseHeader {
      * @return uint8_t Capabilities bitmap of the source node
      */
     uint8_t GetSourceCapabilities() const { return source_capabilities_; }
+
+    // cuongbh
+    #if LORAMESHER_CFG_MULTICAST
+    const RouteGroup& GetSourceGroup() const { return source_group_; }
+    #endif
 
     /**
      * @brief Gets the source node's allocated data slots
@@ -116,7 +133,13 @@ class RoutingTableHeader : public BaseHeader {
                sizeof(uint8_t) +      // Table version
                sizeof(uint8_t) +      // Entry count
                sizeof(uint8_t) +      // Source capabilities
+               #if LORAMESHER_CFG_MULTICAST     // cuongbh
+               sizeof(uint8_t) +       // Source allocated data slots
+               sizeof(AddressType) +    // Source group base
+               sizeof(uint8_t);         // Source group config
+               #else
                sizeof(uint8_t);       // Source allocated data slots
+               #endif
     }
 
     /**
@@ -135,6 +158,10 @@ class RoutingTableHeader : public BaseHeader {
     uint8_t source_capabilities_ = 0;       ///< Source node capabilities
     uint8_t source_allocated_data_slots_ =
         0;  ///< Source node's allocated data slots
+    // cuongbh
+    #if LORAMESHER_CFG_MULTICAST
+    RouteGroup source_group_;
+    #endif
 };
 
 }  // namespace loramesher

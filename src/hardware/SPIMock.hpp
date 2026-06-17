@@ -119,7 +119,7 @@ class SPIClass {
 
         // In real implementation, this would read/write from the buffer
         // For mock, we just show that the function was called
-        printf("MOCK: SPI%d transferred %zu bytes\n", _spi_bus, size);
+        printf("MOCK: SPI%d transferred %u bytes\n", _spi_bus, size);
     }
 
     /**
@@ -144,7 +144,7 @@ class SPIClass {
             }
         }
 
-        printf("MOCK: SPI%d transferred %zu bytes with separate buffers\n",
+        printf("MOCK: SPI%d transferred %u bytes with separate buffers\n",
                _spi_bus, size);
     }
 

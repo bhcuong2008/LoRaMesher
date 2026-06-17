@@ -52,11 +52,21 @@ class RoutingTableMessage : public IConvertibleToBaseMessage {
      * @return std::optional<RoutingTableMessage> Valid message if creation succeeded,
      *         std::nullopt otherwise
      */
+    // cuongbh
+    #if LORAMESHER_CFG_MULTICAST
+    static std::optional<RoutingTableMessage> Create(
+        AddressType dest, AddressType src, AddressType network_manager_addr,
+        uint8_t table_version, const std::vector<RoutingTableEntry>& entries,
+        uint8_t source_capabilities = 0,
+        uint8_t source_allocated_data_slots = 0, 
+        const RouteGroup& source_group={0});
+    #else
     static std::optional<RoutingTableMessage> Create(
         AddressType dest, AddressType src, AddressType network_manager_addr,
         uint8_t table_version, const std::vector<RoutingTableEntry>& entries,
         uint8_t source_capabilities = 0,
         uint8_t source_allocated_data_slots = 0);
+    #endif
 
     /**
      * @brief Creates a routing table message from serialized data
@@ -87,8 +97,9 @@ class RoutingTableMessage : public IConvertibleToBaseMessage {
      *
      * (255 - BaseHeader::Size(6) - RoutingTableFieldsSize(6)) / RoutingTableEntry::Size(10) = 24
      */
-    // TODO: Make it programatically
-    static constexpr uint8_t kMaxRoutingEntries = 24;
+    // TODO: Make it programatically    
+    // (255 - BH(10) - RTF(9) - MIC(4)) / RTE(13)
+    static constexpr uint8_t kMaxRoutingEntries = 17; // cuongbh
 
     /**
      * @brief Gets the list of routing table entries as a span
@@ -124,6 +135,11 @@ class RoutingTableMessage : public IConvertibleToBaseMessage {
      * @return uint8_t Capabilities bitmap of the source node
      */
     uint8_t GetSourceCapabilities() const;
+
+    // cuongbh
+    #if LORAMESHER_CFG_MULTICAST
+    const RouteGroup& GetSourceGroup() const;
+    #endif 
 
     /**
      * @brief Gets the source node's allocated data slots

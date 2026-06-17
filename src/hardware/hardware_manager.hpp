@@ -51,7 +51,7 @@ class HardwareManager : public IHardwareManager {
      * 
      * @return Result Success if start was successful
      */
-    Result Start() override;
+    Result Start(bool forced) override; // cuongbh
 
     /**
      * @brief Stop the hardware operation
@@ -97,6 +97,21 @@ class HardwareManager : public IHardwareManager {
      * @return Result Success if message was sent
      */
     Result SendMessage(const BaseMessage& message) override;
+
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    Result SendMessage(const BaseMessage& message, 
+        std::span<uint8_t> key, std::span<uint8_t> nonce) override;
+    #endif
+    bool IsRadioModuleInitialized() override {
+        return radio_->GetCurrentModule()->IsInitialized();
+    }
+
+    uint16_t GetRadioModuleErrorCnt() override {
+        return radio_->GetCurrentModule()->GetErrorCnt();
+    }
+
+    bool IsRunning() const { return is_running_; } 
 
     /**
      * @brief Get time on air for a given length and configuration

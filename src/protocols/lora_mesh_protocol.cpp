@@ -116,6 +116,10 @@ Result LoRaMeshProtocol::Init(
         node_address, message_queue_service_, superframe_service_, hardware_,
         std::move(routing_table));
 
+    // cuongbh
+    hw_result = InitQueues();
+    if(!hw_result) return hw_result;
+    /*
     // Initialize radio event queue
     radio_event_queue_ =
         GetRTOS().CreateQueue(RADIO_QUEUE_SIZE, sizeof(radio::RadioEvent*));
@@ -139,7 +143,11 @@ Result LoRaMeshProtocol::Init(
         return Result(LoraMesherErrorCode::kConfigurationError,
                       "Failed to create slot transition queue");
     }
+    */
 
+    hw_result = InitCallbacks();
+    if(!hw_result) return hw_result;
+    /*
     // Set up hardware radio callback to send events to NetworkService
     hw_result = hardware_->setActionReceive(
         [this](std::unique_ptr<radio::RadioEvent> event) {
@@ -201,10 +209,11 @@ Result LoRaMeshProtocol::Init(
         [this](lora_mesh::INetworkService::ProtocolState new_state) {
             OnStateChange(new_state);
         });
+    */
 
     // Create main protocol task
     bool task_created =
-        GetRTOS().CreateTask(ProtocolTaskFunction, "LoRaMeshMain",
+        GetRTOS().CreateTask(ProtocolTaskFunction, LORAMESHER_PROTO_LRM_TASK_NAME,  // cuongbh
                              config::TaskConfig::kProtocolMainStackSize /
                                  config::TaskConfig::kStackBytesPerWord,
                              this, TASK_PRIORITY, &protocol_task_handle_);
@@ -313,8 +322,14 @@ Result LoRaMeshProtocol::Start() {
                       "Hardware not initialized");
     }
 
-    LOG_DEBUG("Starting LoRaMesh protocol...");
+    LOG_INFO("Starting LoRaMesh protocol...");
+    // cuongbh
+    Result result = InitQueues();
+    if(!result) return result;
 
+    result = InitCallbacks();
+    if(!result) return result;
+    /*
     if (!radio_event_queue_) {
         radio_event_queue_ =
             GetRTOS().CreateQueue(RADIO_QUEUE_SIZE, sizeof(radio::RadioEvent*));
@@ -344,11 +359,11 @@ Result LoRaMeshProtocol::Start() {
                           "Failed to create slot transition queue");
         }
     }
-
-    LOG_DEBUG("Starting LoRaMesh protocol... for node 0x%04X", node_address_);
+    */
+    LOG_INFO("Starting LoRaMesh protocol... for node 0x%04X", node_address_);
 
     // Start hardware
-    Result result = hardware_->Start();
+    result = hardware_->Start(); // cuongbh
     if (!result) {
         LOG_ERROR("Failed to start hardware: %s",
                   result.GetErrorMessage().c_str());
@@ -370,8 +385,23 @@ Result LoRaMeshProtocol::Start() {
         return result;
     }
 
-    // Resume protocol task
-    GetRTOS().ResumeTask(protocol_task_handle_);
+    // Resume protocol task - cuongbh
+    if(protocol_task_handle_) {
+        GetRTOS().ResumeTask(protocol_task_handle_);
+    } else {
+        LOG_INFO("Create task LoRaMeshMain");
+        bool task_created =
+            GetRTOS().CreateTask(
+                ProtocolTaskFunction, LORAMESHER_PROTO_LRM_TASK_NAME,
+                config::TaskConfig::kProtocolMainStackSize / 
+                config::TaskConfig::kStackBytesPerWord,
+                this, TASK_PRIORITY, &protocol_task_handle_);
+
+        if (!task_created) {
+            return Result(LoraMesherErrorCode::kConfigurationError,
+                          "Failed to create protocol task");
+        }
+    }
 
     LOG_INFO("LoRaMesh protocol started");
     return Result::Success();
@@ -384,7 +414,15 @@ Result LoRaMeshProtocol::Stop() {
         LOG_DEBUG("Stop method deleting task handle: %p",
                   protocol_task_handle_);
         GetRTOS().DeleteTask(protocol_task_handle_);
-        protocol_task_handle_ = nullptr;
+        // cuongbh
+        while(protocol_task_handle_) {
+            if(eTaskGetState(protocol_task_handle_) != eDeleted) {
+                vTaskDelay(1);
+            } else {
+                protocol_task_handle_ = nullptr;
+            }
+        }
+        //protocol_task_handle_ = nullptr;
         LOG_DEBUG("Stop method task handle set to nullptr");
     } else {
         LOG_DEBUG("Stop method task handle already null");
@@ -473,6 +511,23 @@ Result LoRaMeshProtocol::SendMessage(const BaseMessage& message) {
     return Result::Success();
 }
 
+// cuongbh
+#if LORAMESHER_CFG_AES
+Result LoRaMeshProtocol::SendData(
+    AddressType destination, const std::vector<uint8_t>& data, uint8_t appkey_idx) 
+{
+    if (!network_service_) {
+        return Result(LoraMesherErrorCode::kInvalidState,
+                      "Network service not initialized");
+    }
+    auto app_keys = network_service_->GetAppKeys(); 
+    if(!app_keys || appkey_idx >= app_keys->size()) {
+        return Result(LoraMesherErrorCode::kInvalidParameter, "Invalid appkey index");
+    }
+
+    return network_service_->SendData(destination, data, appkey_idx);
+}
+#else
 Result LoRaMeshProtocol::SendData(AddressType destination,
                                   const std::vector<uint8_t>& data) {
     if (!network_service_) {
@@ -482,7 +537,22 @@ Result LoRaMeshProtocol::SendData(AddressType destination,
 
     return network_service_->SendData(destination, data);
 }
+#endif
 
+#if LORAMESHER_CFG_AES
+Result LoRaMeshProtocol::SendBroadcast(std::span<const uint8_t> data, uint8_t appkey_idx) {
+    if (!network_service_) {
+        return Result(LoraMesherErrorCode::kInvalidState,
+                      "Network service not initialized");
+    }
+    auto app_keys = network_service_->GetAppKeys(); 
+    if(!app_keys || appkey_idx >= app_keys->size()) {
+        return Result(LoraMesherErrorCode::kInvalidParameter, "Invalid appkey index");
+    }
+
+    return network_service_->SendBroadcast(data, appkey_idx);
+}
+#else
 Result LoRaMeshProtocol::SendBroadcast(std::span<const uint8_t> data) {
     if (!network_service_) {
         return Result(LoraMesherErrorCode::kInvalidState,
@@ -491,6 +561,7 @@ Result LoRaMeshProtocol::SendBroadcast(std::span<const uint8_t> data) {
 
     return network_service_->SendBroadcast(data);
 }
+#endif // LORAMESHER_CFG_AES
 
 Result LoRaMeshProtocol::Pause() {
     // Suspend the protocol task
@@ -612,6 +683,12 @@ uint32_t LoRaMeshProtocol::GetSlotDuration() const {
     return superframe_service_->GetSlotDuration();
 }
 
+// cuongbh
+void LoRaMeshProtocol::SetTxTransitionCallback(
+    lora_mesh::INetworkService::TxTransitionCallback callback) {
+    tx_transit_cb_ = callback;
+}
+
 void LoRaMeshProtocol::SetRouteUpdateCallback(
     lora_mesh::INetworkService::RouteUpdateCallback callback) {
     network_service_->SetRouteUpdateCallback(callback);
@@ -682,12 +759,12 @@ void LoRaMeshProtocol::ProtocolTaskFunction(void* parameters) {
 
     // Set node address in RTOS for multi-node identification in logs
     char address_str[8];
-    snprintf(address_str, sizeof(address_str), "0x%04X",
+    snprintf(address_str, sizeof(address_str), "%04X",  // cuongbh
              protocol->GetNodeAddress());
     rtos.SetCurrentTaskNodeAddress(address_str);
 
     utils::TaskMonitor::RegisterCurrentTask(
-        "LoRaMeshMain", config::TaskConfig::kProtocolMainStackSize);
+        LORAMESHER_PROTO_LRM_TASK_NAME, config::TaskConfig::kProtocolMainStackSize); // cuongbh
 
     LOG_INFO("Protocol task started");
 
@@ -698,10 +775,12 @@ void LoRaMeshProtocol::ProtocolTaskFunction(void* parameters) {
 
     while (!rtos.ShouldStopOrPause()) {
         const uint32_t now_ms = rtos.getTickCount();
+        // cuongbh
+        /*
         if (now_ms - last_stack_log_ms >= kStackLogIntervalMs) {
             utils::TaskMonitor::PollAllAndWarn();
             last_stack_log_ms = now_ms;
-        }
+        }*/
 
         // Calculate timeout based on current state
         uint32_t timeout_ms = QUEUE_WAIT_TIMEOUT_MS;
@@ -1017,6 +1096,16 @@ void LoRaMeshProtocol::OnSlotTransition(uint16_t current_slot,
              superframe_service_->GetSlotStartTime(current_slot),
              new_superframe ? " (new superframe)" : "");
 
+    // cuongbh
+    //if(slot_type == SlotAllocation::SlotType::SYNC_BEACON_TX || 
+    //    slot_type == SlotAllocation::SlotType::SYNC_BEACON_RX) 
+        digitalWrite(18, !digitalRead(18));
+    
+    if(new_superframe) tx_data_slot_ = 0;
+    if(slot_type == SlotAllocation::SlotType::TX && tx_transit_cb_) {
+        if(tx_transit_cb_) tx_transit_cb_(current_slot, tx_data_slot_++);
+    }
+
     // Process messages based on slot type
     ProcessSlotMessages(slot_type);
 }
@@ -1118,8 +1207,21 @@ Result LoRaMeshProtocol::TrySendGuardedMessage(
         GetRTOS().delay(guard_time_ms);
     }
 
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    uint8_t nonce[LORAMESHER_AES_NONCE_LEN] = {0};
+    if(EncryptSendingData(*message, {nonce, sizeof(nonce)}) != ESP_OK) {
+        return Result(LoraMesherErrorCode::kTransmissionError, "Encryption FAILED");
+    }
+
+    message->InvokePreSendCallback();
+    return hardware_->SendMessage(*message, 
+        network_service_->GetNetKey(), {nonce, sizeof(nonce)});
+
+    #else
     message->InvokePreSendCallback();
     return hardware_->SendMessage(*message);
+    #endif // LORAMESHER_CFG_AES
 }
 
 Result LoRaMeshProtocol::TrySendSubslottedMessage(
@@ -1167,8 +1269,21 @@ Result LoRaMeshProtocol::TrySendSubslottedMessage(
         LOG_DEBUG("Subslot doesn't fit, sending immediately");
     }
 
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    uint8_t nonce[LORAMESHER_AES_NONCE_LEN] = {0};
+    if(EncryptSendingData(*message, {nonce, sizeof(nonce)}) != ESP_OK) {
+        return Result(LoraMesherErrorCode::kTransmissionError, "Net Seq failed");
+    }
+
+    message->InvokePreSendCallback();
+    return hardware_->SendMessage(*message, 
+        network_service_->GetNetKey(), {nonce, sizeof(nonce)});
+
+    #else
     message->InvokePreSendCallback();
     return hardware_->SendMessage(*message);
+    #endif // LORAMESHER_CFG_AES
 }
 
 void LoRaMeshProtocol::ProcessSlotMessages(SlotAllocation::SlotType slot_type) {
@@ -1593,6 +1708,319 @@ void LoRaMeshProtocol::NotifyProtocolTask(
                   static_cast<int>(notification_type));
     }
 }
+
+// cuongbh
+#if LORAMESHER_CFG_AES
+esp_err_t LoRaMeshProtocol::SetNetKey(std::span<uint8_t> key) {
+    return network_service_? network_service_->SetNetKey(key) : ESP_FAIL;
+}
+
+esp_err_t LoRaMeshProtocol::SetAppKey(
+    std::vector<std::array<uint8_t, AES128_KEY_SIZE>>& app_keys) 
+{
+    return network_service_? network_service_->SetAppKey(app_keys) : ESP_FAIL;
+}
+
+esp_err_t LoRaMeshProtocol::EncryptSendingData(
+    BaseMessage& msg, std::span<uint8_t> net_nonce) 
+{
+    uint32_t iv_index = network_service_->GetIvIndex();
+    utils::ByteSerializer serializer(net_nonce.data(), net_nonce.size());
+    uint32_t seq = network_service_->GetNetSeq();
+
+    #if LORAMESHER_AES_SYNC_BEACON_EXPERIMENT
+    if(msg.GetType() == MessageType::SYNC_BEACON) {
+        seq = millis() - superframe_service_->GetTimeSinceSuperframeStart();
+        msg.SetNetSeq(seq);
+        BaseNonce net_nonce_obj = BaseNonce::CreateNetNonce(
+            seq, msg.GetSource(), msg.GetType(), iv_index);
+        return net_nonce_obj.Serialize(serializer)? ESP_OK : ESP_FAIL;
+    }
+    #endif
+
+    bool overflow = false;
+
+    // keep net_seq due to source address is kept (not my address)
+    // for relaying data & data broadcast messages
+    MessageType main_type = static_cast<MessageType>((uint8_t)msg.GetType() & 0xF0);
+    bool is_relay = (msg.GetSource() != node_address_) && 
+        (main_type == MessageType::DATA_MSG);
+
+    if(!is_relay) {
+        uint32_t seq_l = 0x00FFFFFF & seq;
+        if(!seq_l) {
+            seq = (uint8_t)cth::random_range(0, 255) << 24;
+        } else if(seq_l + 1 > 0x00FFFFFF) {
+            overflow = true;
+        }
+    } 
+    // At network level
+    BaseNonce net_nonce_obj = BaseNonce::CreateNetNonce(
+        seq, msg.GetSource(), msg.GetType(), iv_index);
+    if(!net_nonce_obj.Serialize(serializer)) return ESP_FAIL;
+
+    // At application level
+    switch(msg.GetType()) {
+    case MessageType::DATA_MULTICAST:
+    case MessageType::DATA_BROADCAST:
+    case MessageType::DATA: {
+        if(is_relay) break;
+        // App Nonce
+        uint8_t app_nonce[LORAMESHER_AES_NONCE_LEN] = {0};
+        utils::ByteSerializer app_serializer(app_nonce, sizeof(app_nonce));
+
+        BaseNonce app_nonce_obj = BaseNonce::CreateAppNonce(
+            seq, msg.GetSource(), network_service_->GetNetworkId(), iv_index);
+        if(!app_nonce_obj.Serialize(app_serializer)) return ESP_FAIL;
+        // App Key
+        uint8_t appkey_idx = msg.GetAppKeyIdx();
+        auto app_keys = network_service_->GetAppKeys();
+        if(appkey_idx >= app_keys->size()) return ESP_FAIL;
+        std::array<uint8_t, AES128_KEY_SIZE>& appkey = app_keys->at(appkey_idx);
+
+        //LOG_INFO("NetworkId: 0x%.4x, AppKey: %s", network_service_->GetNetworkId(), 
+        //    cth::hex_str(appkey.data(), appkey.size()).c_str());
+        //LOG_INFO("AppNonce: %s", cth::hex_str(app_nonce, sizeof(app_nonce)).c_str());
+        
+        // Additional Data: 4-byte extension
+        const uint8_t add_len = DataHeader::DataFieldsSize();
+        std::span<uint8_t> payload = msg.MutablePayload();
+        if(payload.size() <= add_len) return ESP_FAIL;
+
+        uint8_t* add = payload.data();
+        uint8_t* app_data = add + add_len;
+        uint16_t app_data_len = payload.size() - add_len;
+        uint16_t app_encrypted_len = app_data_len + LORAMESHER_AES_MIC_LEN; 
+        if(app_encrypted_len + add_len > BaseMessage::kMaxPayloadSize) return ESP_FAIL;
+        uint8_t app_encrypted[add_len + app_encrypted_len] = {0};
+        std::memcpy(app_encrypted, add, add_len);
+        
+        // Not use additional data because it can be changed
+        int err = cth::aes_ccm128_encrypt(appkey, {app_nonce, sizeof(app_nonce)},
+            {}, {app_data, app_data_len}, {app_encrypted + add_len, app_encrypted_len}); 
+
+        if(err) return ESP_FAIL;
+        msg.SetMessage(msg.GetDestination(), msg.GetSource(), msg.GetType(), 
+            {app_encrypted, app_encrypted_len + add_len});
+
+        //std::span<const uint8_t> new_payload = msg.GetPayload();
+        //LOG_INFO("Encrypted App[%d]: %s", new_payload.size(),
+        //    cth::hex_str(new_payload.data(), new_payload.size()).c_str());
+        
+        break;
+    }
+    }
+     
+    msg.SetNetSeq(seq);
+    if(overflow) {
+        // TODO: need to trigger IV Update process
+        network_service_->SetNetSeq((uint8_t)cth::random_range(0, 255) << 24);
+    } else {
+        network_service_->SetNetSeq(seq + 1);
+    }
+
+    return ESP_OK;
+}
+
+esp_err_t LoRaMeshProtocol::DecryptReceivedData(radio::RadioEvent* raw_event) {
+    if(raw_event->getType() != radio::RadioEventType::kReceived) return ESP_OK;
+
+    std::span<uint8_t> net_key = network_service_->GetNetKey();
+    if(!net_key.data()) return ESP_FAIL;
+
+    BaseMessage* msg = (BaseMessage*)raw_event->getMessage();
+    std::span<const uint8_t> payload = msg->GetPayload();
+    if(payload.size() <= LORAMESHER_AES_MIC_LEN) return ESP_FAIL;
+
+    BaseHeader& header = (BaseHeader&)msg->GetHeader();
+    uint8_t add[header.GetSize()] = {0};
+    utils::ByteSerializer header_serializer(add, sizeof(add));
+    if(!header.Serialize(header_serializer)) return ESP_FAIL;
+
+    uint32_t iv_index = network_service_->GetIvIndex();
+    uint8_t net_nonce[LORAMESHER_AES_NONCE_LEN] = {0};
+    BaseNonce net_nonce_obj = BaseNonce::CreateNetNonce(header.GetNetSeq(), 
+        header.GetSource(), header.GetType(), iv_index);
+    
+    utils::ByteSerializer net_nonce_serializer(net_nonce, sizeof(net_nonce));
+    if(!net_nonce_obj.Serialize(net_nonce_serializer)) return ESP_FAIL;
+
+    uint16_t decrypted_len = payload.size() - LORAMESHER_AES_MIC_LEN;
+    uint8_t decrypted[decrypted_len] = {0};
+
+    int err = cth::aes_ccm128_decrypt(net_key, 
+        {net_nonce, sizeof(net_nonce)},
+        {add, sizeof(add)},
+        {(uint8_t*)payload.data(), payload.size()},
+        {decrypted, decrypted_len}
+    );
+    if(err) {
+        LOG_INFO("DECRYPT FAILED. decrypted_len: %d", decrypted_len);
+        LOG_INFO("RX PAYLOAD:\n%s", 
+            cth::hex_str((uint8_t*)payload.data(), payload.size()).c_str());
+        LOG_INFO("NetKey: %s", 
+            cth::hex_str(net_key.data(), net_key.size()).c_str());
+        LOG_INFO("NetNonce: %s",
+            cth::hex_str(net_nonce, sizeof(net_nonce)).c_str());
+        return ESP_FAIL;
+    }
+
+    msg->SetMessage(msg->GetDestination(), msg->GetSource(),
+        msg->GetType(), {decrypted, decrypted_len});
+
+    #if 0
+    switch(msg->GetType()) {
+    case MessageType::DATA_BROADCAST:
+    case MessageType::DATA: {
+        LOG_INFO("RX Network:\n%s", 
+            cth::hex_str(decrypted, decrypted_len).c_str());
+        break;
+    }
+    }
+    #endif
+
+    return ESP_OK;
+}
+#endif // LORAMESHER_CFG_AES
+
+Result LoRaMeshProtocol::InitQueues() {
+    if (!radio_event_queue_) {
+        radio_event_queue_ =
+            GetRTOS().CreateQueue(RADIO_QUEUE_SIZE, sizeof(radio::RadioEvent*));
+        if (!radio_event_queue_) {
+            LOG_ERROR("Failed to create radio event queue");
+            return Result(LoraMesherErrorCode::kConfigurationError,
+                          "Failed to create radio event queue");
+        }
+    }
+
+    if (!protocol_notification_queue_) {
+        protocol_notification_queue_ = GetRTOS().CreateQueue(
+            PROTOCOL_NOTIFICATION_QUEUE_SIZE, sizeof(ProtocolNotificationType));
+        if (!protocol_notification_queue_) {
+            LOG_ERROR("Failed to create protocol notification queue");
+            return Result(LoraMesherErrorCode::kConfigurationError,
+                          "Failed to create protocol notification queue");
+        }
+    }
+
+    if (!slot_transition_queue_) {
+        slot_transition_queue_ =
+            GetRTOS().CreateQueue(4, sizeof(SlotTransitionData));
+        if (!slot_transition_queue_) {
+            LOG_ERROR("Failed to create slot transition queue");
+            return Result(LoraMesherErrorCode::kConfigurationError,
+                          "Failed to create slot transition queue");
+        }
+    }
+
+    return Result::Success();
+}
+
+Result LoRaMeshProtocol::InitCallbacks() {
+    // Set up hardware radio callback to send events to NetworkService
+    Result result = hardware_->setActionReceive(
+        [this](std::unique_ptr<radio::RadioEvent> event) {
+            if (!event) {
+                LOG_WARNING("Received null radio event");
+                return;
+            }
+
+            // Send to radio event queue
+            // Transfer ownership by releasing unique_ptr to raw pointer
+            radio::RadioEvent* raw_event = event.release();
+
+            if (!radio_event_queue_) {
+                LOG_ERROR("Radio event queue not initialized");
+                delete raw_event;  // Clean up if queue is not ready
+                return;
+            }
+
+            // cuongbh - Radio Receive Event callback            
+            #if LORAMESHER_CFG_AES
+            if(DecryptReceivedData(raw_event) != ESP_OK) return;
+            #endif // LORAMESHER_CFG_AES
+
+            if (GetRTOS().SendToQueue(radio_event_queue_, &raw_event, 10) !=
+                os::QueueResult::kOk) {
+                LOG_ERROR("Failed to send radio event to queue");
+                // Reclaim ownership and clean up if sending failed
+                delete raw_event;
+                return;
+            }
+
+            // Notify protocol task that radio event is available
+            NotifyProtocolTask(ProtocolNotificationType::RADIO_EVENT);
+        });
+
+    if (!result) return result;
+
+    // Set up callbacks from services
+
+    // Superframe callback: post slot data to the queue and notify the protocol
+    // task. Non-blocking so the superframe timing task is never stalled by
+    // protocol processing (e.g. subslot delay + radio TX ~900ms).
+    superframe_service_->SetSuperframeCallback(
+        [this](uint16_t slot, bool new_superframe) {
+            SlotTransitionData data{slot, new_superframe,
+                                    superframe_service_->GetTimeInSlot()};
+            GetRTOS().SendToQueue(slot_transition_queue_, &data, 0);
+            NotifyProtocolTask(ProtocolNotificationType::SLOT_TRANSITION);
+        });
+
+    // Network service route update callback
+    network_service_->SetRouteUpdateCallback(
+        [this](bool updated, AddressType dest, AddressType next_hop,
+               uint8_t hops) {
+            LOG_DEBUG("Route %s: dest=0x%04X via=0x%04X hops=%d",
+                      updated ? "updated" : "removed", dest, next_hop, hops);
+            OnNetworkTopologyChange(updated, dest, next_hop, hops);
+        });
+
+    // State-change callback: wake up the protocol task immediately
+    network_service_->SetStateChangeCallback(
+        [this](lora_mesh::INetworkService::ProtocolState new_state) {
+            OnStateChange(new_state);
+        });
+
+    return Result::Success();
+}
+
+// cuongbh
+#if LORAMESHER_CFG_MULTICAST
+bool LoRaMeshProtocol::SetNodeGroup(
+    RouteGroup::eOpt opt, AddressType base, uint8_t count) {
+    return network_service_? 
+        network_service_->SetLocalNodeGroup(opt, base, count) : false;
+}
+
+const RouteGroup LoRaMeshProtocol::GetLocalNodeGroup() const {
+    return network_service_? network_service_->GetLocalNodeGroup() : RouteGroup{0};
+}
+
+const RouteGroup LoRaMeshProtocol::GetNodeGroup(AddressType node_address) const {
+    // TODO: later
+    return RouteGroup{0};
+}
+
+#if LORAMESHER_CFG_AES
+Result LoRaMeshProtocol::SendMulticast(AddressType dest, const std::vector<uint8_t>& data, 
+    const MessageGroup &group, uint8_t ttl, uint8_t appkey_idx) 
+{
+    if(!network_service_)
+        return Result(LoraMesherErrorCode::kInvalidState,
+                      "Network service not initialized");
+
+    auto app_keys = network_service_->GetAppKeys(); 
+    if(!app_keys || appkey_idx >= app_keys->size()) {
+        return Result(LoraMesherErrorCode::kInvalidParameter, "Invalid appkey index");
+    }
+
+    return network_service_->SendMulticast(dest, data, group, ttl, appkey_idx);
+}
+#endif // LORAMESHER_CFG_AES
+
+#endif // LORAMESHER_CFG_MULTICAST
 
 }  // namespace protocols
 }  // namespace loramesher

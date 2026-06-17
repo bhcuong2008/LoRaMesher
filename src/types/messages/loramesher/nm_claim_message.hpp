@@ -56,7 +56,7 @@ class NMClaimMessage : public IConvertibleToBaseMessage {
         }
         auto payload = message.GetPayload();
         if (payload.size() < NMClaimHeader::NMClaimFieldsSize()) {
-            LOG_ERROR("Payload too small for NM claim fields: %zu < %zu",
+            LOG_ERROR("Payload too small for NM claim fields: %u < %u",
                       payload.size(), NMClaimHeader::NMClaimFieldsSize());
             return std::nullopt;
         }
@@ -83,7 +83,7 @@ class NMClaimMessage : public IConvertibleToBaseMessage {
         static const size_t kMinSize =
             BaseHeader::Size() + NMClaimHeader::NMClaimFieldsSize();
         if (data.size() < kMinSize) {
-            LOG_ERROR("Data too small for NMClaimMessage: %zu < %zu",
+            LOG_ERROR("Data too small for NMClaimMessage: %u < %u",
                       data.size(), kMinSize);
             return std::nullopt;
         }

@@ -31,7 +31,7 @@ class PinConfig {
      */
     explicit PinConfig(int8_t nss = 18, int8_t reset = 23, int8_t dio0 = 26,
                        int8_t dio1 = 33, int8_t sck = -1, int8_t miso = -1,
-                       int8_t mosi = -1);
+                       int8_t mosi = -1, int8_t spi_num=0); // cuongbh
 
     /**
      * @brief Gets the chip select pin number
@@ -56,6 +56,8 @@ class PinConfig {
      * @return Current DIO1 pin assignment
      */
     int8_t getDio1() const { return dio1_; }
+
+    int8_t getSpiNum() const {return spi_num_; } // cuongbh
 
     /**
      * @brief Sets the chip select pin with validation
@@ -151,6 +153,7 @@ class PinConfig {
     int8_t sck_;    ///< SPI clock pin (-1 = platform default)
     int8_t miso_;   ///< SPI MISO pin (-1 = platform default)
     int8_t mosi_;   ///< SPI MOSI pin (-1 = platform default)
+    int8_t spi_num_;    // cuongbh
 };
 
 }  // namespace loramesher

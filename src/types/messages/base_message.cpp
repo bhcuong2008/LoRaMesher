@@ -119,8 +119,16 @@ std::optional<BaseMessage> BaseMessage::CreateFromSerialized(
         return std::nullopt;
     }
 
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    auto msg = Create(header->GetDestination(), header->GetSource(),
+                  header->GetType(), *payload);
+    if(msg) msg->SetNetSeq(header->GetNetSeq());
+    return msg;
+    #else
     return Create(header->GetDestination(), header->GetSource(),
                   header->GetType(), *payload);
+    #endif
 }
 
 std::optional<std::vector<uint8_t>> BaseMessage::Serialize() const {
@@ -139,6 +147,55 @@ std::optional<std::vector<uint8_t>> BaseMessage::Serialize() const {
     serializer.WriteBytes(payload_data_, payload_size_);
     return serialized;
 }
+
+// cuongbh
+#if LORAMESHER_CFG_AES
+std::optional<std::vector<uint8_t>> BaseMessage::Serialize(
+    std::span<uint8_t> key, std::span<uint8_t> nonce) const 
+{
+    uint16_t new_payload_size = payload_size_ + LORAMESHER_AES_MIC_LEN;
+    if(new_payload_size > kMaxPayloadSize) {
+        LOG_ERROR("Payload size(%d) greater than max size(%d)", 
+            new_payload_size, kMaxPayloadSize);
+        return std::nullopt;
+    }
+
+    std::vector<uint8_t> serialized(GetTotalSize());
+    utils::ByteSerializer serializer(serialized);
+
+    // Serialize the header
+    BaseHeader header(
+        header_.GetDestination(), header_.GetSource(), 
+        header_.GetType(), new_payload_size, header_.GetNetSeq());
+
+    if(!header.Serialize(serializer)) {
+        LOG_ERROR("Failed to serialize header");
+        return std::nullopt;
+    }
+    //LOG_INFO("add: %s", cth::hex_str(serialized.data(), header.GetSize()).c_str());
+    //LOG_INFO("raw payload[%d]:\n%s", payload_size_, 
+    //    cth::hex_str((uint8_t*)payload_data_, payload_size_).c_str());
+    uint8_t out[new_payload_size] = {0};
+
+    int err = cth::aes_ccm128_encrypt(key, nonce, 
+        {serialized.data(), header.GetSize()}, 
+        {(uint8_t*)payload_data_, payload_size_}, {out, new_payload_size});
+
+    if(err) {
+        LOG_ERROR("Failed to encrypt message");        
+        return std::nullopt;
+    }
+
+    // Serialize the payload
+    serializer.WriteBytes(out, new_payload_size);
+
+    //LOG_INFO("NetNonce: %s", cth::hex_str(nonce.data(), nonce.size()).c_str());
+    LOG_INFO("ENCRYPTED message[%d]:\n%s", serialized.size(),
+        cth::hex_str(serialized.data(), serialized.size()).c_str());
+
+    return serialized;
+}
+#endif // !LORAMESHER_CFG_AES
 
 Result BaseMessage::ValidateInputs(AddressType dest, AddressType src,
                                    MessageType type,

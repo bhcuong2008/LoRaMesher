@@ -21,7 +21,7 @@ std::optional<BroadcastMessage> BroadcastMessage::Create(
     std::span<const uint8_t> payload) {
 
     if (payload.size() > BaseMessage::kMaxPayloadSize - kBroadcastFieldsSize) {
-        LOG_ERROR("Broadcast payload too large: %zu bytes (max %zu)",
+        LOG_ERROR("Broadcast payload too large: %u bytes (max %u)",
                   payload.size(),
                   BaseMessage::kMaxPayloadSize - kBroadcastFieldsSize);
         return std::nullopt;
@@ -37,7 +37,7 @@ std::optional<BroadcastMessage> BroadcastMessage::CreateFromSerialized(
     static const size_t kMinSize = BaseHeader::Size() + kBroadcastFieldsSize;
 
     if (data.size() < kMinSize) {
-        LOG_ERROR("Data too small for broadcast message: %zu < %zu",
+        LOG_ERROR("Data too small for broadcast message: %u < %u",
                   data.size(), kMinSize);
         return std::nullopt;
     }
@@ -99,7 +99,7 @@ std::optional<BroadcastMessage> BroadcastMessage::CreateFromBaseMessage(
 
     auto payload = message.GetPayload();
     if (payload.size() < kBroadcastFieldsSize) {
-        LOG_ERROR("Payload too small for broadcast fields: %zu < %zu",
+        LOG_ERROR("Payload too small for broadcast fields: %u < %u",
                   payload.size(), kBroadcastFieldsSize);
         return std::nullopt;
     }

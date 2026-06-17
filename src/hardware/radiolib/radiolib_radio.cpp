@@ -70,8 +70,8 @@ Result RadioLibRadio::Configure(const RadioConfig& config) {
     if (!receive_queue_) {
         return Result::Error(LoraMesherErrorCode::kMemoryError);
     }
-
-    std::string taskName = config.getRadioTypeString();
+    // cuongbh
+    std::string taskName = LORAMESHER_RADIO_TASK_NAME_PRE + config.getRadioTypeString();
 
     // Create processing task with monitored configuration
     bool task_created = GetRTOS().CreateTask(
@@ -567,7 +567,7 @@ void RadioLibRadio::ProcessEvents(void* parameters) {
     }
 
     char address_str[8];
-    snprintf(address_str, sizeof(address_str), "0x%04X", radio->local_address_);
+    snprintf(address_str, sizeof(address_str), "%04X", radio->local_address_); // cuongbh
     GetRTOS().SetCurrentTaskNodeAddress(address_str);
 
     utils::TaskMonitor::RegisterCurrentTask(

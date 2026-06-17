@@ -22,7 +22,7 @@ std::optional<DataMessage> DataMessage::Create(
     // Validate payload size
     if (payload.size() >
         BaseMessage::kMaxPayloadSize - DataHeader::DataFieldsSize()) {
-        LOG_ERROR("Payload too large: %zu bytes (max %zu)", payload.size(),
+        LOG_ERROR("Payload too large: %u bytes (max %u)", payload.size(),
                   BaseMessage::kMaxPayloadSize - DataHeader::DataFieldsSize());
         return std::nullopt;
     }
@@ -53,7 +53,7 @@ std::optional<DataMessage> DataMessage::CreateFromSerialized(
 
     // Check minimum size requirements for header
     if (data.size() < kMinHeaderSize) {
-        LOG_ERROR("Data too small for data message: %zu < %zu", data.size(),
+        LOG_ERROR("Data too small for data message: %u < %u", data.size(),
                   kMinHeaderSize);
         return std::nullopt;
     }
@@ -90,7 +90,7 @@ std::optional<DataMessage> DataMessage::CreateFromBaseMessage(
 
     auto payload = message.GetPayload();
     if (payload.size() < DataHeader::DataFieldsSize()) {
-        LOG_ERROR("Payload too small for data fields: %zu < %zu",
+        LOG_ERROR("Payload too small for data fields: %u < %u",
                   payload.size(), DataHeader::DataFieldsSize());
         return std::nullopt;
     }

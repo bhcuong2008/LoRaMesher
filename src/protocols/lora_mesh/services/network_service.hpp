@@ -19,6 +19,7 @@
 #include "types/hardware/i_hardware_manager.hpp"
 #include "types/messages/loramesher/broadcast_message.hpp"
 #include "types/messages/loramesher/data_message.hpp"
+#include "types/messages/loramesher/data_multicast_message.hpp" // cuongbh
 #include "types/messages/loramesher/join_request_message.hpp"
 #include "types/messages/loramesher/join_response_header.hpp"
 #include "types/messages/loramesher/join_response_message.hpp"
@@ -565,7 +566,13 @@ class NetworkService : public INetworkService {
      * @param data User data payload
      * @return Result Success or error (e.g., no route found)
      */
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    Result SendData(AddressType destination, const std::vector<uint8_t>& data, 
+        uint8_t appkey_idx);
+    #else
     Result SendData(AddressType destination, const std::vector<uint8_t>& data);
+    #endif
 
     // Broadcast message methods
 
@@ -590,7 +597,12 @@ class NetworkService : public INetworkService {
      * @param data User data payload
      * @return Result Success or error
      */
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    Result SendBroadcast(std::span<const uint8_t> data, uint8_t appkey_idx);
+    #else
     Result SendBroadcast(std::span<const uint8_t> data);
+    #endif
 
     // Multi-hop synchronization beacon processing
 
@@ -881,6 +893,48 @@ class NetworkService : public INetworkService {
     NodeRole GetNodeRole() const override { return node_role_; }
 
     Result ApplyRoleChange(NodeRole new_role) override;
+
+    // cuongbh
+    uint16_t GetNetworkId() override { return network_id_; }
+
+    #if LORAMESHER_CFG_AES
+    esp_err_t SetAppKey(std::vector<std::array<uint8_t, AES128_KEY_SIZE>>& app_keys);
+
+    std::vector<std::array<uint8_t, AES128_KEY_SIZE>>* GetAppKeys() {
+        return app_keys_;
+    }
+
+    esp_err_t SetNetKey(std::span<uint8_t> key);
+    std::span<uint8_t> GetNetKey() { return net_key_; }
+
+    uint32_t GetIvIndex() { return iv_index_; }
+    void SetIvIndex(uint32_t iv_index) { iv_index_ = iv_index; }
+
+    uint32_t GetNetSeq() { return net_seq_; }
+    void SetNetSeq(uint32_t seq) { net_seq_ = seq; }
+
+    esp_err_t DecryptAppData(BaseMessage & msg, uint16_t *found_key_idx,
+        std::span<uint8_t> encrypted, std::span<uint8_t> decrypted);
+
+    #endif // LORAMESHER_CFG_AES
+
+    #if LORAMESHER_CFG_MULTICAST
+    const RouteGroup& GetLocalNodeGroup() const;
+    bool SetLocalNodeGroup(RouteGroup::eOpt opt, AddressType base, uint8_t count);
+
+    // Check a dest for its existence in routing table
+    bool IsDestExisted(AddressType dest, uint16_t caps_bitmap=0);
+
+    #if LORAMESHER_CFG_AES
+    Result SendMulticast(AddressType dest, const std::vector<uint8_t>& data, 
+        const MessageGroup &group, uint8_t ttl, 
+        uint8_t appkey_idx);
+    #endif // LORAMESHER_CFG_AES
+
+    Result ProcessDataMulticastMessage(
+        const BaseMessage& message, uint32_t reception_timestamp);
+
+    #endif // LORAMESHER_CFG_MULTICAST
 
    private:
     /**
@@ -1281,6 +1335,18 @@ class NetworkService : public INetworkService {
 
     // Thread safety
     mutable std::mutex network_mutex_;
+
+    // cuongbh
+    #if LORAMESHER_CFG_AES
+    std::vector<std::array<uint8_t, AES128_KEY_SIZE>>* app_keys_;
+    std::span<uint8_t> net_key_;
+    uint32_t iv_index_ = 0;     // network-wide value
+    uint32_t net_seq_ = 0;
+    #endif // LORAMESHER_CFG_AES
+
+    #if LORAMESHER_CFG_MULTICAST
+    RouteGroup local_group_;
+    #endif
 };
 
 }  // namespace lora_mesh

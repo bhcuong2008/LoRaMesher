@@ -100,25 +100,25 @@ class SerialLogHandler : public LogHandler {
             Serial.begin(baud_rate);
         }
     }
-
+    // cuongbh
     void Write(LogLevel level, const char* node_addr,
                const char* message) override {
         const char* level_str;
         switch (level) {
             case LogLevel::kDebug:
-                level_str = "DEBUG";
+                level_str = "D";
                 break;
             case LogLevel::kInfo:
-                level_str = "INFO";
+                level_str = "I";
                 break;
             case LogLevel::kWarning:
-                level_str = "WARNING";
+                level_str = "W";
                 break;
             case LogLevel::kError:
-                level_str = "ERROR";
+                level_str = "E";
                 break;
             default:
-                level_str = "UNKNOWN";
+                level_str = "U";
                 break;
         }
 
@@ -126,6 +126,13 @@ class SerialLogHandler : public LogHandler {
         const char* color = GetColorForLevel(level);
         Serial.print(color);
 #endif
+        // cuongbh
+        if(node_addr[0] != '\0') {
+            Serial.printf("[%s][%s] %s", level_str, node_addr, message);
+        } else {
+            Serial.printf("[%s] %s", level_str, message);
+        }
+        /*
         Serial.print("[");
         Serial.print(level_str);
         Serial.print("] ");
@@ -135,6 +142,7 @@ class SerialLogHandler : public LogHandler {
             Serial.print("] ");
         }
         Serial.print(message);
+        */
 #ifndef LOGGER_DISABLE_COLORS
         Serial.println(Colors::kReset);
 #endif

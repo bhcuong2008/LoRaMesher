@@ -43,7 +43,7 @@ std::optional<JoinRequestMessage> JoinRequestMessage::CreateFromSerialized(
 
     // Check minimum size requirements for header
     if (data.size() < kMinHeaderSize) {
-        LOG_ERROR("Data too small for join request message: %zu < %zu",
+        LOG_ERROR("Data too small for join request message: %u < %u",
                   data.size(), kMinHeaderSize);
         return std::nullopt;
     }
@@ -81,7 +81,7 @@ std::optional<JoinRequestMessage> JoinRequestMessage::CreateFromBaseMessage(
 
     auto payload = message.GetPayload();
     if (payload.size() < JoinRequestHeader::JoinRequestFieldsSize()) {
-        LOG_ERROR("Payload too small for join request fields: %zu < %zu",
+        LOG_ERROR("Payload too small for join request fields: %u < %u",
                   payload.size(), JoinRequestHeader::JoinRequestFieldsSize());
         return std::nullopt;
     }
